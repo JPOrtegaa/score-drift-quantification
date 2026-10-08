@@ -1,23 +1,24 @@
-import pdb
 import numpy as np
+from scipy.optimize import brentq
 
 # from methods.quantifiers import DyS
 
 def getTPRandFPRbyThreshold(validation_scores):
-    # validation_scores is (score_negative, score_positive, label), matching
-    # np.column_stack((clf.predict_proba(X), y)) for classes_ = [0, 1]. Column 1
-    # is the positive score, which is what the quantifiers threshold at test
-    # time; column 0 is its complement. MoSS() duplicates its score into both
-    # columns, so its callers are unaffected by which of the two is read.
+    # The last two columns are (positive score, label), label 1 positive / 0
+    # negative. That covers both layouts it receives: classifier scores
+    # (score_negative, score_positive, label), as np.column_stack((clf.predict_proba(X), y))
+    # gives for classes_ = [0, 1], and MoSS() scores (score, label).
     unique_scores = np.arange(0.01, 1.00, 0.01)
     arrayOfTPRandFPRByTr = []
 
-    total_positive = np.sum(validation_scores[:, 2] == 1)
-    total_negative = np.sum(validation_scores[:, 2] == 0)
+    scores = validation_scores[:, -2]
+    labels = validation_scores[:, -1]
+    total_positive = np.sum(labels == 1)
+    total_negative = np.sum(labels == 0)
 
     for threshold in unique_scores:
-        fp = np.sum((validation_scores[:, 1] > threshold) & (validation_scores[:, 2] == 0))
-        tp = np.sum((validation_scores[:, 1] > threshold) & (validation_scores[:, 2] == 1))
+        fp = np.sum((scores > threshold) & (labels == 0))
+        tp = np.sum((scores > threshold) & (labels == 1))
         tpr = tp / total_positive if total_positive > 0 else 0
         fpr = fp / total_negative if total_negative > 0 else 0
 
@@ -78,9 +79,82 @@ def TernarySearch(left, right, f, eps=1e-4):
         else:
             right = rightThird
 
-# usar scores de treino!
+# Columns are (score, label), label 1 positive / 0 negative -- the same labels
+# as the classifier scores.
 def MoSS(n, alpha, m):
-    p_score = np.random.uniform(size=int(n * alpha)) ** m
-    n_score = 1 - (np.random.uniform(size=int(round(n * (1 - alpha), 0))) ** m)
-    scores = np.column_stack((np.concatenate((p_score, n_score)), np.concatenate((p_score, n_score)), np.concatenate((np.ones(len(p_score)), np.full(len(n_score), 2)))))
+    n_pos = int(round(n * alpha))  # n_pos + n_neg == n (int() could drop one score)
+    n_neg = n - n_pos
+    p_score = np.random.uniform(size=n_pos) ** m
+    n_score = 1 - (np.random.uniform(size=n_neg) ** m)
+    scores = np.column_stack((np.concatenate((p_score, n_score)), np.concatenate((np.ones(n_pos), np.zeros(n_neg)))))
     return scores
+
+
+# Power reshape of real training scores. gamma = 1 leaves them unchanged,
+# gamma < 1 pulls the classes apart (easier), gamma > 1 pushes them together
+# (harder); negatives are mirrored so both classes move toward the middle. The
+# scores are clipped first because 0 and 1 never move under a power. If the
+# scores behave like MoSS(m), applying gamma gives MoSS(m * gamma).
+def reshape_scores(p_score, n_score, g_pos, g_neg, eps=1e-3):
+    p_score = np.clip(p_score, eps, 1 - eps)
+    n_score = np.clip(n_score, eps, 1 - eps)
+    return p_score ** g_pos, 1 - (1 - n_score) ** g_neg
+
+# Gamma at which mean(s ** gamma) reaches target. mean(s ** g) strictly
+# decreases in g, so the root is unique. With target 0.5 this is the gamma that
+# fully mixes a class; past it the class starts to invert.
+def gamma_for_mean(s, target, eps=1e-3):
+    s = np.clip(s, eps, 1 - eps)
+    return brentq(lambda g: np.mean(s ** g) - target, 1e-8, 1e4)
+
+# Grid of the shared gamma (one gamma for both classes): log-spaced from g_min to
+# the full-mixing gamma, so gamma = 1 sits mid-range. g_top "max" stops at the
+# class that mixes last (the other starts inverting near the top), "min" at the
+# class that mixes first (the other never fully mixes). gamma = 1 is always in
+# the grid, so plain DyS is one of the candidates.
+def shared_gamma_grid(p_score, n_score, n_grid=40, g_min=0.05, g_top="max"):
+    g_max_pos = gamma_for_mean(p_score, 0.5)
+    g_max_neg = gamma_for_mean(1 - np.asarray(n_score), 0.5)
+    if g_top == "max":
+        top = max(g_max_pos, g_max_neg)
+    elif g_top == "min":
+        top = min(g_max_pos, g_max_neg)
+    else:
+        raise ValueError(f"g_top must be 'max' or 'min', got {g_top!r}")
+
+    grid = np.union1d(np.geomspace(g_min, max(top, g_min), n_grid), [1.0])
+    return grid, g_max_pos, g_max_neg
+
+# Where QuaDapt's reference scores come from (DySyn's scores_source flag):
+#   "synthetic"    - MoSS(n_samples, alpha, m) for every m in MF (the paper's DySyn).
+#   "shared_gamma" - variant A: the real training scores p_score/n_score
+#                    reshaped with one gamma shared by both classes, over
+#                    shared_gamma_grid(n_grid, g_top). MF is ignored.
+SCORES_SOURCES = ("synthetic", "shared_gamma")
+
+# Candidate references a QuaDapt search runs over, one per value of the shape
+# parameter (m or gamma). Returns (params, candidates, info): candidates[i] is
+# the (positive, negative) score pair for params[i], and info carries the
+# per-training-set diagnostics of the source (empty for "synthetic").
+def reference_candidates(MF, scores_source="synthetic", p_score=None, n_score=None,
+                         n_samples=1000, alpha=0.5, n_grid=40, g_top="max"):
+    if scores_source == "synthetic":
+        params = np.atleast_1d(np.round(MF, 2)).astype(float)
+        candidates = []
+        for mf in params:
+            scores = MoSS(n_samples, alpha, mf)
+            candidates.append((scores[scores[:, 1] == 1, 0], scores[scores[:, 1] == 0, 0]))
+        return params, candidates, {}
+
+    if scores_source not in SCORES_SOURCES:
+        raise ValueError(f"scores_source must be one of {SCORES_SOURCES}, got {scores_source!r}")
+    if p_score is None or n_score is None:
+        raise ValueError(f"scores_source={scores_source!r} needs the training p_score and n_score")
+
+    p_score = np.asarray(p_score, dtype=float)
+    n_score = np.asarray(n_score, dtype=float)
+
+    # "shared_gamma"
+    params, g_max_pos, g_max_neg = shared_gamma_grid(p_score, n_score, n_grid=n_grid, g_top=g_top)
+    candidates = [reshape_scores(p_score, n_score, g, g) for g in params]
+    return params, candidates, {"g_max_pos": g_max_pos, "g_max_neg": g_max_neg}

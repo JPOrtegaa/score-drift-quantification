@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 from uuid import uuid4
 
-from .quantifiers_utils import getHist, getTPRandFPRbyThreshold, DySyn_distance, TernarySearch, MoSS
+from .quantifiers_utils import getHist, getTPRandFPRbyThreshold, DySyn_distance, TernarySearch, MoSS, reference_candidates
 
 def write_distributions(moss_distributions, distributions_dir=None):
     if distributions_dir is None:
@@ -83,36 +83,40 @@ def DyS(p_score, n_score, test, measure="topsoe", bins=np.append(np.arange(2, 22
 
     return prevalences
 
-def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, distributions_dir=None, return_metadata=False):
+# scores_source picks the reference scores searched over (see
+# reference_candidates): "synthetic" (default) is the paper's DySyn over MoSS(m)
+# for m in MF; "shared_gamma" reshapes this model's real training scores
+# p_score/n_score with one gamma over a grid of n_grid values up to g_top. The
+# search itself (DySyn_DyS per candidate, smallest distance wins) is the same
+# for every source. The third returned value is the selected m or gamma.
+def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, distributions_dir=None, return_metadata=False,
+          scores_source="synthetic", p_score=None, n_score=None, n_grid=40, g_top="max"):
     # MF = np.arange(0.2, 0.7, 0.2) # mudar de 0.2 a 0.7
-    # Ensure MF is always iterable (handles scalar numpy.float64 / 0-d arrays)
-    MF = np.atleast_1d(np.round(MF, 2)).astype(float)
-    # pdb.set_trace()
+    params, candidates, source_info = reference_candidates(
+        MF, scores_source, p_score=p_score, n_score=n_score, n_grid=n_grid, g_top=g_top
+    )
 
     results = []
     distances = []
     moss_distributions = []
     synthetic_candidates = []
-    n_samples = 1000
-    alpha = 0.5
 
-    for mf in MF:
-        scores = MoSS(n_samples, alpha, mf)  # Implement MoSS function separately
-        test_p = scores[scores[:, 2] == 1, 0]
-        test_n = scores[scores[:, 2] == 2, 0]
+    for param, (test_p, test_n) in zip(params, candidates):
+        n_samples = len(test_p) + len(test_n)
+        alpha = len(test_p) / n_samples
         synthetic_candidates.append({
             "p_scores": test_p,
             "n_scores": test_n,
             "n": n_samples,
             "alpha": alpha,
-            "mf": mf,
+            "mf": param,
         })
         moss_distributions.append({
             "p_scores": np.array2string(test_p, separator=","),
             "n_scores": np.array2string(test_n, separator=","),
             "n": n_samples,
             "alpha": alpha,
-            "mf": mf,
+            "mf": param,
         })
 
         # maybe just add a call for DySyn_DyS with training distributions here.
@@ -131,7 +135,7 @@ def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, dis
     # and then in this verification of min distance also assess the ones from the training distribution.
     best_idx = int(np.argmin(distances))
     best_result = round(results[best_idx], 2)
-    response = [np.array([best_result, 1 - best_result]), min(distances), MF[best_idx]]
+    response = [np.array([best_result, 1 - best_result]), min(distances), params[best_idx]]
 
     if return_metadata:
         response.append({
@@ -139,6 +143,8 @@ def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, dis
             "selected_n_scores": synthetic_candidates[best_idx]["n_scores"],
             "selected_mf": synthetic_candidates[best_idx]["mf"],
             "distribution_file": distribution_file,
+            "scores_source": scores_source,
+            **source_info,
         })
 
     return response

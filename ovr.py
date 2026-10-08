@@ -76,7 +76,7 @@ import argparse
 
 # Root folder for all per-dataset output (results CSV, distances.csv,
 # test_scores/, distributions). Each dataset gets its own subfolder underneath.
-RESULTS_ROOT = os.path.join("results", "ovr_results_cdt_ibdd_ours")
+RESULTS_ROOT = os.path.join("results", "ovr_results_all_variants_ours")
 
 # Toggle persistence of score distributions: training distributions, per-batch
 # test scores (with the true label of every score), and the DySyn selected
@@ -146,6 +146,25 @@ MULTICLASS_QUANTIFIERS = ["CC2"]
 # the {base}_syn family. Keep it in one place so the standalone DySyn call in
 # test_classifier cannot drift away from the quantifier map.
 SYN_MEASURE = "topsoe"
+
+# QuaDapt on reshaped real training scores (DySyn's scores_source flag, see
+# reference_candidates in methods/quantifiers_utils.py): instead of MoSS, the
+# search runs over power reshapes of each model's own cross-validated training
+# scores. Every entry adds the {base}_{suffix} family (base in GATED_BASES:
+# DyS_{suffix}, HDy_{suffix} and the {base}Syn ones) to the binary list, run on
+# every batch with no detector gating. The value is passed to DySyn/HDySyn as
+# keyword arguments. An empty dict runs no reshaped variant.
+#   "gamma" - variant A, one gamma shared by both classes, grid up to the
+#             gamma that fully mixes the last class (g_top "max").
+# e.g. add "gammamin": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "min"}
+RESHAPE_VARIANTS = {
+    "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
+}
+
+# Toggle the per-batch reshape trace: <RESULTS_ROOT>/<dataset>/reshape_trace.csv,
+# one row per (batch, model, variant) with the selected gamma, the DyS estimate
+# and distance at it, and the model's full-mixing gammas g_max_pos/g_max_neg.
+SAVE_RESHAPE_TRACE = True
 
 # Index of the last training bag for the synthetic datasets (see
 # datasets/synthetic/). Those files carry their own temporal batching in the `t`
@@ -252,10 +271,37 @@ def persist_ibdd_batch_image(dataset_dir, batch_index, detector, ctx, labels, st
         drift=drift,
     )
 
-def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores):
-    """Returns a dictionary mapping quantifier names to their callable functions."""
+def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache=None):
+    """Returns a dictionary mapping quantifier names to their callable functions.
+
+    reshape_cache collects the DySyn search of every RESHAPE_VARIANTS entry run
+    on this batch ({suffix: DySyn result with metadata}), so the whole
+    {base}_{suffix} family shares one search and the caller can trace it.
+    """
     measure = SYN_MEASURE
-    return {
+    MF_dysyn = np.arange(0.1, 1.0, 0.2)
+    reshape_cache = {} if reshape_cache is None else reshape_cache
+
+    def reshaped_dysyn(suffix):
+        if suffix not in reshape_cache:
+            reshape_cache[suffix] = DySyn(
+                test_scores, measure, MF_dysyn, return_metadata=True,
+                p_score=pos_scores, n_score=neg_scores, **RESHAPE_VARIANTS[suffix],
+            )
+        return reshape_cache[suffix]
+
+    reshaped_map = {}
+    syn_family = {"ACC": ACCSyn, "PACC": PACCSyn, "X": XSyn, "MAX": MAXSyn, "T50": T50Syn,
+                  "MS": MSSyn, "MS2": MS2Syn, "SMM": SMMSyn}
+    for suffix, source_kwargs in RESHAPE_VARIANTS.items():
+        reshaped_map[f"DyS_{suffix}"] = lambda s=suffix: reshaped_dysyn(s)[0]
+        reshaped_map[f"HDy_{suffix}"] = lambda kw=source_kwargs: HDySyn(
+            test_scores, MF=MF_dysyn, p_score=pos_scores, n_score=neg_scores, **kw)[0]
+        for base, syn_fn in syn_family.items():
+            reshaped_map[f"{base}_{suffix}"] = lambda fn=syn_fn, s=suffix, kw=source_kwargs: fn(
+                test_scores, measure=measure, MF_dysyn=MF_dysyn, dysyn_result=reshaped_dysyn(s), **kw)
+
+    return reshaped_map | {
         "CC": lambda: CC(test_scores, thr=0.5),
         "PCC": lambda: PCC(test_scores),
         "ACC": lambda: ACC(test_scores, tpr_fpr, thr=0.5),
@@ -540,7 +586,8 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
         test_scores = clf.predict_proba(X_test)[:, 1]
 
         # Get quantifier map with all necessary parameters
-        quantifier_map = get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores)
+        reshape_cache = {}
+        quantifier_map = get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache)
 
         results = {}
         selected_p_scores = None
@@ -589,6 +636,21 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             else:
                 results[q] = quantifier_map[q]()[0]
 
+        # One row per reshaped variant the quantifiers above actually searched.
+        reshape_trace = [
+            {
+                "model_id": model_id,
+                "variant": suffix,
+                "scores_source": dysyn_result[3]["scores_source"],
+                "param": dysyn_result[2],
+                "alpha": dysyn_result[0][0],
+                "distance": dysyn_result[1],
+                "g_max_pos": dysyn_result[3].get("g_max_pos"),
+                "g_max_neg": dysyn_result[3].get("g_max_neg"),
+            }
+            for suffix, dysyn_result in reshape_cache.items()
+        ]
+
         metadata = {
             "batch_index": batch_index,
             "model_id": model_id,
@@ -597,6 +659,7 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "selected_p_scores": selected_p_scores,
             "selected_n_scores": selected_n_scores,
             "detector_trace": detector_trace,
+            "reshape_trace": reshape_trace,
         }
 
     else: # Multiclass
@@ -622,6 +685,7 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "selected_p_scores": None,
             "selected_n_scores": None,
             "detector_trace": [],
+            "reshape_trace": [],
         }
 
     return results, metadata
@@ -683,8 +747,9 @@ def handle_batch_results(batch_result, multiclass_result, batch_df, quantifiers,
 def process_single_batch(batch_index, idx, y_validation, tests, test_df, classifiers, quantifiers, classifier, validation_scores, qnt_models, test_scores_dir, classes, dataset_detectors=None, dataset_dir=None):
     """Process a single batch - designed for parallel execution.
 
-    Returns the per-quantifier results of the batch and the detector trace rows
-    (one per detector and model, see evaluate_detectors) tagged with batch_index.
+    Returns the per-quantifier results of the batch, the detector trace rows
+    (one per detector and model, see evaluate_detectors) and the reshape trace
+    rows (one per model and RESHAPE_VARIANTS entry), both tagged with batch_index.
     """
     # Dataset-level drift detectors (IBDD) only see the batch features, which
     # every one-vs-rest model shares, so each flag is computed once here.
@@ -699,6 +764,7 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
                                      batch_df['class'].to_numpy(), ibdd_row["statistic"], ibdd_row["drift"])
 
     batch_result = {}
+    reshape_rows = []
     for cls in tests:
         binary_test = tests[cls]
         binary_classifier = classifiers[cls]
@@ -712,6 +778,7 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
             dataset_flags=dataset_flags,
         ) # put binary quantifiers only.
         trace_rows.extend(score_metadata["detector_trace"])
+        reshape_rows.extend(score_metadata["reshape_trace"])
         persist_batch_scores(
             test_scores_dir,
             batch_index,
@@ -750,8 +817,9 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
 
     result = handle_batch_results(batch_result, multiclass_result, test_df.iloc[idx], quantifiers['binary'], batch_index, classes)
     trace_rows = [{"batch_index": batch_index, **row} for row in trace_rows]
+    reshape_rows = [{"batch_index": batch_index, **row} for row in reshape_rows]
 
-    return result, trace_rows
+    return result, trace_rows, reshape_rows
 
 
 def test_one_vs_rest_classifiers(y_validation, tests, test_df, classifiers, quantifiers, classifier, validation_scores, qnt_models, test_scores_dir, classes, batch_indices=None, n_jobs=-1, dataset_detectors=None, dataset_dir=None):
@@ -771,7 +839,8 @@ def test_one_vs_rest_classifiers(y_validation, tests, test_df, classifiers, quan
     dataset_dir : str, default=None
         Dataset output folder; the IBDD batch images go to <dataset_dir>/ibdd/.
 
-    Returns one (results, detector trace rows) pair per batch, in batch order.
+    Returns one (results, detector trace rows, reshape trace rows) triple per
+    batch, in batch order.
     """
     if batch_indices is None:
         upp = UPP(batch_size=UPP_BATCH_SIZE, n_prevalences=100, repeats=10, random_state=42)
@@ -1022,6 +1091,12 @@ def process_single_dataset(dataset_path):
             continue
         quantifiers["binary"] += [f"{base}_{detector_name}" for base in GATED_BASES]
 
+    # Reshaped-real-score variants: the whole family, on every batch.
+    for suffix in RESHAPE_VARIANTS:
+        if suffix in DETECTORS:
+            raise ValueError(f"RESHAPE_VARIANTS suffix {suffix!r} clashes with a drift detector name")
+        quantifiers["binary"] += [f"{base}_{suffix}" for base in GATED_BASES]
+
     # PWK and HDx are only ever called through the multiclass map, so fitting
     # them (HDx in particular is expensive on wide datasets) is skipped too.
     qnt_models = train_quantifiers(train_df) if RUN_MULTICLASS else None
@@ -1046,7 +1121,7 @@ def process_single_dataset(dataset_path):
 
     # Flatten results into rows for CSV
     rows = []
-    for batch_result, _ in results:
+    for batch_result, _, _ in results:
         for quantifier, data in batch_result.items():
             row = {
                 'qnt': quantifier,
@@ -1086,7 +1161,7 @@ def process_single_dataset(dataset_path):
     # Per-batch drift detector trace: what every detector measured on every
     # batch and whether it flagged drift (the decision behind the gated
     # quantifiers).
-    trace_rows = [row for _, batch_trace in results for row in batch_trace]
+    trace_rows = [row for _, batch_trace, _ in results for row in batch_trace]
     if SAVE_DETECTOR_TRACE and trace_rows:
         trace_df = pd.DataFrame(trace_rows)
         if test_bags is not None:
@@ -1094,6 +1169,17 @@ def process_single_dataset(dataset_path):
         trace_path = os.path.join(dataset_dir, "detector_trace.csv")
         trace_df.to_csv(trace_path, index=False)
         print(f"Detector trace saved to: {trace_path}")
+
+    # Per-batch reshape trace: the gamma each reshaped variant selected, with
+    # its DyS estimate and distance, plus the model's full-mixing gammas.
+    reshape_rows = [row for _, _, batch_reshape in results for row in batch_reshape]
+    if SAVE_RESHAPE_TRACE and reshape_rows:
+        reshape_df = pd.DataFrame(reshape_rows)
+        if test_bags is not None:
+            reshape_df.insert(1, 't', [test_bags[i] for i in reshape_df['batch_index']])
+        reshape_path = os.path.join(dataset_dir, "reshape_trace.csv")
+        reshape_df.to_csv(reshape_path, index=False)
+        print(f"Reshape trace saved to: {reshape_path}")
 
 
 if __name__ == "__main__":

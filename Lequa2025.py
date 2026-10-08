@@ -112,7 +112,7 @@ def exec_eval_complexity_single(mi, MFtr, MF_dysyn):
                 for ti in range(len(MF)):
                     for qi in qnt:
                         test_set = MoSS(var_size[k], var_perc[i], MF[ti])
-                        freq_REAL = pd.Series(test_set[:, 2]).value_counts(normalize=True).reindex([1, 2], fill_value=0)
+                        freq_REAL = pd.Series(test_set[:, 1]).value_counts(normalize=True).reindex([1, 0], fill_value=0)
                         qntMethod = qi.split("-")[0] if "-" in qi else qi
 
                         if qntMethod != "HDy-LP":
@@ -128,8 +128,8 @@ def exec_eval_complexity_single(mi, MFtr, MF_dysyn):
 
                         qnt_re = apply_qntMethod(
                             qntMethod=qntMethod,
-                            p_score=scores[scores[:, 2] == 1, 0],
-                            n_score=scores[scores[:, 2] == 2, 0],
+                            p_score=scores[scores[:, 1] == 1, 0],
+                            n_score=scores[scores[:, 1] == 0, 0],
                             test=test_set[:, 0],
                             TprFpr=TprFpr,
                             thr=0.5,
