@@ -76,7 +76,7 @@ import argparse
 
 # Root folder for all per-dataset output (results CSV, distances.csv,
 # test_scores/, distributions). Each dataset gets its own subfolder underneath.
-RESULTS_ROOT = os.path.join("results", "ovr_results_all_variants_ours")
+RESULTS_ROOT = os.path.join("results", "ovr_results_gamma1_ours")
 
 # Toggle persistence of score distributions: training distributions, per-batch
 # test scores (with the true label of every score), and the DySyn selected
@@ -108,7 +108,8 @@ SAVE_IBDD_IMAGES = True
 #            test scores, one detector per one-vs-rest model.
 #   "ibdd" - Image-Based Drift Detector: MSD between images of the training and
 #            test-batch features, one detector per dataset shared by every model.
-DRIFT_DETECTORS = ["cdt", "ibdd"]
+# DRIFT_DETECTORS = ["cdt", "ibdd"]
+DRIFT_DETECTORS = []
 
 # Constructor arguments per detector. CDT also gets its own RandomForest in
 # train_classifier; IBDD's window_length defaults to the test batch size.
@@ -135,7 +136,12 @@ USE_PRECOMPUTED_CDT_DISTANCES = False
 # multiclass classifier with its own 10-fold cross-validation, no per-batch
 # multiclass prediction. Only the binary and synthetic quantifiers are evaluated,
 # and the results CSV simply has no GAC/GPAC/EMQ/KDEy*/FM/HDx/PWK/CC2 rows.
-RUN_MULTICLASS = True
+RUN_MULTICLASS = False
+
+# Toggle the base and synthetic binary quantifiers (CC through HDy_syn in
+# process_single_dataset). When False the binary list holds only the
+# detector-gated and RESHAPE_VARIANTS families, so a run exercises just those.
+RUN_BASE_QUANTIFIERS = False
 
 # Multiclass quantifiers evaluated when RUN_MULTICLASS is True. PWK and HDx are
 # only fitted when listed here. Full list: CC2, PWK, HDx, GAC, GPAC, FM, EMQ,
@@ -154,16 +160,24 @@ SYN_MEASURE = "topsoe"
 # DyS_{suffix}, HDy_{suffix} and the {base}Syn ones) to the binary list, run on
 # every batch with no detector gating. The value is passed to DySyn/HDySyn as
 # keyword arguments. An empty dict runs no reshaped variant.
-#   "gamma" - variant A, one gamma shared by both classes, grid up to the
-#             gamma that fully mixes the last class (g_top "max").
+#   "gamma"  - variant A, one gamma shared by both classes, grid up to the
+#              gamma that fully mixes the last class (g_top "max").
+#   "gamma1" - the same shared gamma, starting at the training scores (gamma = 1)
+#              and stopping where the class means meet (scores_source
+#              "mixing_gamma"), so the classes are mixed but never swapped.
 # e.g. add "gammamin": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "min"}
+# RESHAPE_VARIANTS = {
+#     "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
+# }
+
 RESHAPE_VARIANTS = {
-    "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
+    "gamma1": {"scores_source": "mixing_gamma", "n_grid": 40},
 }
 
 # Toggle the per-batch reshape trace: <RESULTS_ROOT>/<dataset>/reshape_trace.csv,
 # one row per (batch, model, variant) with the selected gamma, the DyS estimate
-# and distance at it, and the model's full-mixing gammas g_max_pos/g_max_neg.
+# and distance at it, and the model's full-mixing gammas g_max_pos/g_max_neg
+# ("shared_gamma") or the gamma where the class means meet g_meet ("mixing_gamma").
 SAVE_RESHAPE_TRACE = True
 
 # Index of the last training bag for the synthetic datasets (see
@@ -647,6 +661,7 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
                 "distance": dysyn_result[1],
                 "g_max_pos": dysyn_result[3].get("g_max_pos"),
                 "g_max_neg": dysyn_result[3].get("g_max_neg"),
+                "g_meet": dysyn_result[3].get("g_meet"),
             }
             for suffix, dysyn_result in reshape_cache.items()
         ]
@@ -1083,6 +1098,8 @@ def process_single_dataset(dataset_path):
         ],
         "multiclass": list(MULTICLASS_QUANTIFIERS) if RUN_MULTICLASS else []
     }
+    if not RUN_BASE_QUANTIFIERS:
+        quantifiers["binary"] = []
 
     # The detector-gated variants only exist for the detectors that are on (and,
     # for the dataset-level ones, that could be fitted on this dataset).

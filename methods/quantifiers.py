@@ -86,7 +86,8 @@ def DyS(p_score, n_score, test, measure="topsoe", bins=np.append(np.arange(2, 22
 # scores_source picks the reference scores searched over (see
 # reference_candidates): "synthetic" (default) is the paper's DySyn over MoSS(m)
 # for m in MF; "shared_gamma" reshapes this model's real training scores
-# p_score/n_score with one gamma over a grid of n_grid values up to g_top. The
+# p_score/n_score with one gamma over a grid of n_grid values up to g_top;
+# "mixing_gamma" walks that gamma from 1 to where the class means meet. The
 # search itself (DySyn_DyS per candidate, smallest distance wins) is the same
 # for every source. The third returned value is the selected m or gamma.
 def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, distributions_dir=None, return_metadata=False,

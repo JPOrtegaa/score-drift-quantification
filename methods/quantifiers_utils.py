@@ -125,12 +125,33 @@ def shared_gamma_grid(p_score, n_score, n_grid=40, g_min=0.05, g_top="max"):
     grid = np.union1d(np.geomspace(g_min, max(top, g_min), n_grid), [1.0])
     return grid, g_max_pos, g_max_neg
 
+# Gamma at which the reshaped class means meet. mean(p ** g) falls and
+# mean(1 - (1 - n) ** g) rises with g, so their gap strictly decreases from 1
+# (g -> 0) to -1 (g -> inf) and the root is unique. Past it the classes swap
+# sides: the positives sit below the negatives.
+def gamma_meet(p_score, n_score, eps=1e-3):
+    p = np.clip(p_score, eps, 1 - eps)
+    n = np.clip(n_score, eps, 1 - eps)
+    return brentq(lambda g: np.mean(p ** g) - np.mean(1 - (1 - n) ** g), 1e-8, 1e4)
+
+# Grid of the mixing gamma (one gamma for both classes): log-spaced from the
+# training scores (gamma = 1) to gamma_meet, so the search only ever mixes the
+# classes and never swaps them. It runs above 1 when the positives start above
+# the negatives (the usual case) and below 1 otherwise. gamma = 1 is the first
+# candidate, so on ties argmin keeps the reference closest to the training scores.
+def mixing_gamma_grid(p_score, n_score, n_grid=40):
+    g_meet = gamma_meet(p_score, n_score)
+    return np.geomspace(1.0, g_meet, n_grid), g_meet
+
 # Where QuaDapt's reference scores come from (DySyn's scores_source flag):
 #   "synthetic"    - MoSS(n_samples, alpha, m) for every m in MF (the paper's DySyn).
 #   "shared_gamma" - variant A: the real training scores p_score/n_score
 #                    reshaped with one gamma shared by both classes, over
 #                    shared_gamma_grid(n_grid, g_top). MF is ignored.
-SCORES_SOURCES = ("synthetic", "shared_gamma")
+#   "mixing_gamma" - the same shared-gamma reshape, but over
+#                    mixing_gamma_grid(n_grid): start at the training scores and
+#                    stop where the class means meet. MF and g_top are ignored.
+SCORES_SOURCES = ("synthetic", "shared_gamma", "mixing_gamma")
 
 # Candidate references a QuaDapt search runs over, one per value of the shape
 # parameter (m or gamma). Returns (params, candidates, info): candidates[i] is
@@ -153,6 +174,11 @@ def reference_candidates(MF, scores_source="synthetic", p_score=None, n_score=No
 
     p_score = np.asarray(p_score, dtype=float)
     n_score = np.asarray(n_score, dtype=float)
+
+    if scores_source == "mixing_gamma":
+        params, g_meet = mixing_gamma_grid(p_score, n_score, n_grid=n_grid)
+        candidates = [reshape_scores(p_score, n_score, g, g) for g in params]
+        return params, candidates, {"g_meet": g_meet}
 
     # "shared_gamma"
     params, g_max_pos, g_max_neg = shared_gamma_grid(p_score, n_score, n_grid=n_grid, g_top=g_top)

@@ -1,0 +1,13 @@
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Avila.csv > logs/gamma1_ours/Avila.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Chessgame.csv > logs/gamma1_ours/Chessgame.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Covertype.csv > logs/gamma1_ours/Covertype.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Dermatology.csv > logs/gamma1_ours/Dermatology.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/HAR.csv > logs/gamma1_ours/HAR.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Land-use.csv > logs/gamma1_ours/Land-use.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Mfeat.csv > logs/gamma1_ours/Mfeat.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Mfeat_icdm21.csv > logs/gamma1_ours/Mfeat_icdm21.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Mosquitoes.csv > logs/gamma1_ours/Mosquitoes.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Nursery.csv > logs/gamma1_ours/Nursery.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/PhishingURL.csv > logs/gamma1_ours/PhishingURL.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Satimage.csv > logs/gamma1_ours/Satimage.log 2>&1
+mkdir -p logs/gamma1_ours && python ovr.py -dts datasets/ours/Walking.csv > logs/gamma1_ours/Walking.log 2>&1

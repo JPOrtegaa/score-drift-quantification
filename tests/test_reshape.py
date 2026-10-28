@@ -7,7 +7,9 @@ from methods.quantifiers import DySyn, DySyn_DyS
 from methods.quantifiers_utils import (
     MoSS,
     gamma_for_mean,
+    gamma_meet,
     getTPRandFPRbyThreshold,
+    mixing_gamma_grid,
     reference_candidates,
     reshape_scores,
     shared_gamma_grid,
@@ -49,6 +51,52 @@ def test_shared_gamma_grid():
     assert grid_min[-1] == pytest.approx(min(g_max_pos, g_max_neg))
     with pytest.raises(ValueError):
         shared_gamma_grid(p, n, g_top="median")
+
+
+def test_symmetric_moss_means_meet_at_full_mixing():
+    # Mirror-image classes meet at 0.5, i.e. where each class fully mixes.
+    p, n = moss_classes(20000, 0.5, 0.3, seed=11)
+    assert gamma_meet(p, n) == pytest.approx(1 / 0.3, rel=0.05)
+
+
+def test_mixing_grid_starts_at_one_and_stops_where_means_meet():
+    # Both classes near 0 with positives above negatives (the Walking 14-vs-rest
+    # layout): the grid only goes up from 1, and the means are equal at its end.
+    rng = np.random.default_rng(12)
+    p, n = rng.beta(2, 30, 3000), rng.beta(1, 45, 6000)
+    grid, g_meet = mixing_gamma_grid(p, n, n_grid=25)
+    assert len(grid) == 25
+    assert grid[0] == pytest.approx(1.0) and grid[-1] == pytest.approx(g_meet)
+    assert g_meet > 1 and np.all(np.diff(grid) > 0)
+    p_end, n_end = reshape_scores(p, n, g_meet, g_meet)
+    assert p_end.mean() == pytest.approx(n_end.mean(), abs=1e-6)
+    p_in, n_in = reshape_scores(p, n, grid[-2], grid[-2])
+    assert p_in.mean() > n_in.mean()
+
+
+def test_mixing_grid_goes_below_one_when_classes_start_swapped():
+    rng = np.random.default_rng(13)
+    p, n = rng.beta(1, 45, 3000), rng.beta(2, 30, 3000)
+    grid, g_meet = mixing_gamma_grid(p, n, n_grid=10)
+    assert g_meet < 1 and grid[0] == pytest.approx(1.0) and np.all(np.diff(grid) < 0)
+
+
+def test_mixing_source_candidates():
+    p, n = moss_classes(2000, 0.5, 0.3, seed=14)
+    params, candidates, info = reference_candidates(None, "mixing_gamma", p_score=p, n_score=n, n_grid=15)
+    assert len(params) == len(candidates) == 15
+    assert params[0] == pytest.approx(1.0)
+    assert info["g_meet"] == pytest.approx(params[-1])
+    p1, n1 = candidates[0]
+    assert np.allclose(p1, np.clip(p, 1e-3, 1 - 1e-3)) and np.allclose(n1, np.clip(n, 1e-3, 1 - 1e-3))
+
+    np.random.seed(15)
+    test = MoSS(500, 0.3, 0.3)[:, 0]
+    result = DySyn(test, "topsoe", scores_source="mixing_gamma", p_score=p, n_score=n,
+                   n_grid=15, return_metadata=True)
+    assert result[2] in params
+    assert result[3]["scores_source"] == "mixing_gamma" and "g_meet" in result[3]
+    assert HDySyn(test, scores_source="mixing_gamma", p_score=p, n_score=n, n_grid=15)[0].shape == (2,)
 
 
 def test_reshaped_source_needs_training_scores():
