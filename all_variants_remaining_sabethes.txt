@@ -1,0 +1,25 @@
+# All variants (classic, cdt, ibdd, syn, gamma, gamma1, CC2) on the non-ours datasets, sabethes half.
+# Output: results/ovr_results_all_variants_remaining/<dataset>/ (RESULTS_ROOT in ovr.py).
+# Longest first; run two at a time with: grep -v '^#' <this file> | xargs -P 2 -I{} bash -c '{}'
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_1493_one-hundred-plants-texture.csv > logs/all_variants_remaining/dataset_1493_one-hundred-plants-texture.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_1457_amazon-commerce-reviews.csv > logs/all_variants_remaining/dataset_1457_amazon-commerce-reviews.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_4552_BachChoralHarmony.csv > logs/all_variants_remaining/dataset_4552_BachChoralHarmony.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_44478_amazon-commerce-reviews_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/all_variants_remaining/dataset_44478_amazon-commerce-reviews_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_44482_amazon-commerce-reviews_seed_4_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/all_variants_remaining/dataset_44482_amazon-commerce-reviews_seed_4_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_44481_amazon-commerce-reviews_seed_3_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/all_variants_remaining/dataset_44481_amazon-commerce-reviews_seed_3_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/cirrhosis.csv > logs/all_variants_remaining/cirrhosis.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/fars.csv > logs/all_variants_remaining/fars.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/predictive_maintenance.csv > logs/all_variants_remaining/predictive_maintenance.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/quapy_data/digits.csv > logs/all_variants_remaining/digits.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/customer_segmentation.csv > logs/all_variants_remaining/customer_segmentation.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/quapy_data/wine-quality.csv > logs/all_variants_remaining/wine-quality.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/IRIS.csv > logs/all_variants_remaining/IRIS.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/diamonds_data.csv > logs/all_variants_remaining/diamonds_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/news_popularity_data.csv > logs/all_variants_remaining/news_popularity_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/video_game_sales_data.csv > logs/all_variants_remaining/video_game_sales_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/blog_feedback_data.csv > logs/all_variants_remaining/blog_feedback_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/drugs_data.csv > logs/all_variants_remaining/drugs_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/skillcraft_data.csv > logs/all_variants_remaining/skillcraft_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/yeast_data.csv > logs/all_variants_remaining/yeast_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/synthetic/horizontal_mix.csv > logs/all_variants_remaining/horizontal_mix.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/synthetic/label_shift_1,1.csv > logs/all_variants_remaining/label_shift_1,1.log 2>&1

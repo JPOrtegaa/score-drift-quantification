@@ -76,7 +76,7 @@ import argparse
 
 # Root folder for all per-dataset output (results CSV, distances.csv,
 # test_scores/, distributions). Each dataset gets its own subfolder underneath.
-RESULTS_ROOT = os.path.join("results", "ovr_results_gamma1_ours")
+RESULTS_ROOT = os.path.join("results", "ovr_results_all_variants_remaining")
 
 # Toggle persistence of score distributions: training distributions, per-batch
 # test scores (with the true label of every score), and the DySyn selected
@@ -108,8 +108,7 @@ SAVE_IBDD_IMAGES = True
 #            test scores, one detector per one-vs-rest model.
 #   "ibdd" - Image-Based Drift Detector: MSD between images of the training and
 #            test-batch features, one detector per dataset shared by every model.
-# DRIFT_DETECTORS = ["cdt", "ibdd"]
-DRIFT_DETECTORS = []
+DRIFT_DETECTORS = ["cdt", "ibdd"]
 
 # Constructor arguments per detector. CDT also gets its own RandomForest in
 # train_classifier; IBDD's window_length defaults to the test batch size.
@@ -136,12 +135,12 @@ USE_PRECOMPUTED_CDT_DISTANCES = False
 # multiclass classifier with its own 10-fold cross-validation, no per-batch
 # multiclass prediction. Only the binary and synthetic quantifiers are evaluated,
 # and the results CSV simply has no GAC/GPAC/EMQ/KDEy*/FM/HDx/PWK/CC2 rows.
-RUN_MULTICLASS = False
+RUN_MULTICLASS = True
 
 # Toggle the base and synthetic binary quantifiers (CC through HDy_syn in
 # process_single_dataset). When False the binary list holds only the
 # detector-gated and RESHAPE_VARIANTS families, so a run exercises just those.
-RUN_BASE_QUANTIFIERS = False
+RUN_BASE_QUANTIFIERS = True
 
 # Multiclass quantifiers evaluated when RUN_MULTICLASS is True. PWK and HDx are
 # only fitted when listed here. Full list: CC2, PWK, HDx, GAC, GPAC, FM, EMQ,
@@ -166,11 +165,8 @@ SYN_MEASURE = "topsoe"
 #              and stopping where the class means meet (scores_source
 #              "mixing_gamma"), so the classes are mixed but never swapped.
 # e.g. add "gammamin": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "min"}
-# RESHAPE_VARIANTS = {
-#     "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
-# }
-
 RESHAPE_VARIANTS = {
+    "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
     "gamma1": {"scores_source": "mixing_gamma", "n_grid": 40},
 }
 
