@@ -1,30 +1,30 @@
 # All variants (classic, cdt, ibdd, syn, gamma, gamma1, CC2) on the non-ours datasets, aedes half.
 # Output: results/ovr_results_all_variants_remaining/<dataset>/ (RESULTS_ROOT in ovr.py).
-# Longest first; run two at a time with: grep -v '^#' <this file> | xargs -P 2 -I{} bash -c '{}'
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_1491_one-hundred-plants-margin.csv > logs/all_variants_remaining/dataset_1491_one-hundred-plants-margin.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_1492_one-hundred-plants-shape.csv > logs/all_variants_remaining/dataset_1492_one-hundred-plants-shape.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/all_variants_remaining/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/all_variants_remaining/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/dataset_313_spectrometer.csv > logs/all_variants_remaining/dataset_313_spectrometer.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/quapy_data/academic-success.csv > logs/all_variants_remaining/academic-success.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/fashion-mnist.csv > logs/all_variants_remaining/fashion-mnist.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/quapy_data/letter.csv > logs/all_variants_remaining/letter.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/music_genre.csv > logs/all_variants_remaining/music_genre.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/healthcare.csv > logs/all_variants_remaining/healthcare.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/fabert.csv > logs/all_variants_remaining/fabert.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/zoo.csv > logs/all_variants_remaining/zoo.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/Student_performance_data.csv > logs/all_variants_remaining/Student_performance_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/openml/microaggregation2.csv > logs/all_variants_remaining/microaggregation2.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/uci/wine.csv > logs/all_variants_remaining/wine.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/quapy_data/dry-bean.csv > logs/all_variants_remaining/dry-bean.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/kaggle/star_classification.csv > logs/all_variants_remaining/star_classification.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/contraceptive_data.csv > logs/all_variants_remaining/contraceptive_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/fifa19_data.csv > logs/all_variants_remaining/fifa19_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/turk_student_eval_data.csv > logs/all_variants_remaining/turk_student_eval_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/bike_sharing_data.csv > logs/all_variants_remaining/bike_sharing_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/concrete_data.csv > logs/all_variants_remaining/concrete_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/energy_data.csv > logs/all_variants_remaining/energy_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/superconductor_data.csv > logs/all_variants_remaining/superconductor_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/schumacher/theorem_data.csv > logs/all_variants_remaining/theorem_data.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/synthetic/global_covariate_shift2.csv > logs/all_variants_remaining/global_covariate_shift2.log 2>&1
-mkdir -p logs/all_variants_remaining && python ovr.py -dts datasets/synthetic/label_shift_5,5.csv > logs/all_variants_remaining/label_shift_5,5.log 2>&1
+# 16 batch workers per dataset (-j). Longest first; run two at a time with: grep -v '^#' <this file> | xargs -P 2 -I{} bash -c '{}'
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/openml/dataset_1491_one-hundred-plants-margin.csv > logs/all_variants_remaining/dataset_1491_one-hundred-plants-margin.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/openml/dataset_1492_one-hundred-plants-shape.csv > logs/all_variants_remaining/dataset_1492_one-hundred-plants-shape.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/openml/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/all_variants_remaining/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/openml/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/all_variants_remaining/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/openml/dataset_313_spectrometer.csv > logs/all_variants_remaining/dataset_313_spectrometer.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/quapy_data/academic-success.csv > logs/all_variants_remaining/academic-success.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/kaggle/fashion-mnist.csv > logs/all_variants_remaining/fashion-mnist.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/quapy_data/letter.csv > logs/all_variants_remaining/letter.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/kaggle/music_genre.csv > logs/all_variants_remaining/music_genre.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/kaggle/healthcare.csv > logs/all_variants_remaining/healthcare.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/openml/fabert.csv > logs/all_variants_remaining/fabert.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/kaggle/zoo.csv > logs/all_variants_remaining/zoo.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/kaggle/Student_performance_data.csv > logs/all_variants_remaining/Student_performance_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/openml/microaggregation2.csv > logs/all_variants_remaining/microaggregation2.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/uci/wine.csv > logs/all_variants_remaining/wine.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/quapy_data/dry-bean.csv > logs/all_variants_remaining/dry-bean.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/kaggle/star_classification.csv > logs/all_variants_remaining/star_classification.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/contraceptive_data.csv > logs/all_variants_remaining/contraceptive_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/fifa19_data.csv > logs/all_variants_remaining/fifa19_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/turk_student_eval_data.csv > logs/all_variants_remaining/turk_student_eval_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/bike_sharing_data.csv > logs/all_variants_remaining/bike_sharing_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/concrete_data.csv > logs/all_variants_remaining/concrete_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/energy_data.csv > logs/all_variants_remaining/energy_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/superconductor_data.csv > logs/all_variants_remaining/superconductor_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/schumacher/theorem_data.csv > logs/all_variants_remaining/theorem_data.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/synthetic/global_covariate_shift2.csv > logs/all_variants_remaining/global_covariate_shift2.log 2>&1
+mkdir -p logs/all_variants_remaining && python ovr.py -j 16 -dts datasets/synthetic/label_shift_5,5.csv > logs/all_variants_remaining/label_shift_5,5.log 2>&1

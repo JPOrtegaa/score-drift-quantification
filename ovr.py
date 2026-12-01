@@ -188,6 +188,11 @@ SYNTHETIC_TRAIN_LAST_BAG = 10
 DEFAULT_UPP_BATCH_SIZE = 100
 UPP_BATCH_SIZE = DEFAULT_UPP_BATCH_SIZE
 
+# Joblib workers that process the test batches of one dataset in parallel.
+# Override with -j/--n-jobs to fit the machine (e.g. 16 on aedes, 12 on sabethes).
+DEFAULT_N_JOBS = 12
+N_JOBS = DEFAULT_N_JOBS
+
 def serialize_scores(scores):
     if scores is None:
         return ""
@@ -1127,7 +1132,7 @@ def process_single_dataset(dataset_path):
         test_scores_dir,
         classes,
         batch_indices=batch_indices,
-        n_jobs=12,
+        n_jobs=N_JOBS,
         dataset_detectors=dataset_detectors,
         dataset_dir=dataset_dir,
     )
@@ -1200,9 +1205,11 @@ if __name__ == "__main__":
     parser.add_argument('-dts', '--dataset', required=False, help='Path to the dataset CSV file')
     parser.add_argument('-exp', '--experiments', required=False, help='Path to the experiments TXT file')
     parser.add_argument('-bs', '--batch-size', type=int, default=DEFAULT_UPP_BATCH_SIZE, help='UPP test batch size')
+    parser.add_argument('-j', '--n-jobs', type=int, default=DEFAULT_N_JOBS, help='Parallel workers for the test batches')
 
     args = parser.parse_args()
 
+    N_JOBS = args.n_jobs
     UPP_BATCH_SIZE = args.batch_size
     if UPP_BATCH_SIZE != DEFAULT_UPP_BATCH_SIZE:
         RESULTS_ROOT = f"{RESULTS_ROOT}_bs{UPP_BATCH_SIZE}"
