@@ -1,6 +1,6 @@
 # All variants (classic, cdt, ibdd, syn, gamma, gamma1, CC2) on the non-ours datasets, sabethes half.
 # Output: results/ovr_results_all_variants_remaining/<dataset>/ (RESULTS_ROOT in ovr.py).
-# 12 batch workers per dataset (-j). Longest first; run two at a time with: grep -v '^#' <this file> | xargs -P 2 -I{} bash -c '{}'
+# 12 batch workers per dataset (-j). Longest first, one dataset at a time: bash <this file>
 mkdir -p logs/all_variants_remaining && python ovr.py -j 12 -dts datasets/openml/dataset_1493_one-hundred-plants-texture.csv > logs/all_variants_remaining/dataset_1493_one-hundred-plants-texture.log 2>&1
 mkdir -p logs/all_variants_remaining && python ovr.py -j 12 -dts datasets/openml/dataset_1457_amazon-commerce-reviews.csv > logs/all_variants_remaining/dataset_1457_amazon-commerce-reviews.log 2>&1
 mkdir -p logs/all_variants_remaining && python ovr.py -j 12 -dts datasets/openml/dataset_4552_BachChoralHarmony.csv > logs/all_variants_remaining/dataset_4552_BachChoralHarmony.log 2>&1
