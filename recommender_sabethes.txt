@@ -1,0 +1,32 @@
+# Recommender experiment, sabethes half: every variant except CDT (DRIFT_DETECTORS = ["ibdd"]),
+# including the new {base}_rec family, after the DySyn bin update (mean over bins 4-30).
+# Same 62 datasets as all_variants (ours + remaining). Output: results/ovr_results_recommender/<dataset>/.
+# 12 batch workers per dataset (-j). ours first, then the remaining ones; one dataset at a time: bash <this file>
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/ours/Land-use.csv > logs/recommender/Land-use.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/ours/Mosquitoes.csv > logs/recommender/Mosquitoes.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/ours/PhishingURL.csv > logs/recommender/PhishingURL.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/ours/Chessgame.csv > logs/recommender/Chessgame.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/ours/Satimage.csv > logs/recommender/Satimage.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/ours/Nursery.csv > logs/recommender/Nursery.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/openml/dataset_1493_one-hundred-plants-texture.csv > logs/recommender/dataset_1493_one-hundred-plants-texture.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/openml/dataset_1457_amazon-commerce-reviews.csv > logs/recommender/dataset_1457_amazon-commerce-reviews.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/openml/dataset_4552_BachChoralHarmony.csv > logs/recommender/dataset_4552_BachChoralHarmony.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/openml/dataset_44478_amazon-commerce-reviews_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/recommender/dataset_44478_amazon-commerce-reviews_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/openml/dataset_44482_amazon-commerce-reviews_seed_4_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/recommender/dataset_44482_amazon-commerce-reviews_seed_4_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/openml/dataset_44481_amazon-commerce-reviews_seed_3_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/recommender/dataset_44481_amazon-commerce-reviews_seed_3_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/kaggle/cirrhosis.csv > logs/recommender/cirrhosis.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/openml/fars.csv > logs/recommender/fars.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/kaggle/predictive_maintenance.csv > logs/recommender/predictive_maintenance.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/quapy_data/digits.csv > logs/recommender/digits.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/kaggle/customer_segmentation.csv > logs/recommender/customer_segmentation.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/quapy_data/wine-quality.csv > logs/recommender/wine-quality.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/kaggle/IRIS.csv > logs/recommender/IRIS.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/schumacher/diamonds_data.csv > logs/recommender/diamonds_data.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/schumacher/news_popularity_data.csv > logs/recommender/news_popularity_data.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/schumacher/video_game_sales_data.csv > logs/recommender/video_game_sales_data.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/schumacher/blog_feedback_data.csv > logs/recommender/blog_feedback_data.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/schumacher/drugs_data.csv > logs/recommender/drugs_data.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/schumacher/skillcraft_data.csv > logs/recommender/skillcraft_data.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/schumacher/yeast_data.csv > logs/recommender/yeast_data.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/synthetic/horizontal_mix.csv > logs/recommender/horizontal_mix.log 2>&1
+mkdir -p logs/recommender && python ovr.py -j 12 -dts datasets/synthetic/label_shift_1,1.csv > logs/recommender/label_shift_1,1.log 2>&1

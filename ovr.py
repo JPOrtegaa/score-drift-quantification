@@ -113,7 +113,9 @@ SAVE_IBDD_IMAGES = True
 #            test scores, one detector per one-vs-rest model.
 #   "ibdd" - Image-Based Drift Detector: MSD between images of the training and
 #            test-batch features, one detector per dataset shared by every model.
-DRIFT_DETECTORS = ["cdt", "ibdd"]
+# The recommender run leaves CDT out: CDT's drift statistic (DyS) did not change
+# with the DySyn bin update, but its {base}_cdt results are not rerun.
+DRIFT_DETECTORS = ["ibdd"]
 
 # Constructor arguments per detector. CDT also gets its own RandomForest in
 # train_classifier; IBDD's window_length defaults to the test batch size.
