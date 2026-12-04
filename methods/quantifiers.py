@@ -88,8 +88,9 @@ def DyS(p_score, n_score, test, measure="topsoe", bins=np.append(np.arange(2, 22
 # for m in MF; "shared_gamma" reshapes this model's real training scores
 # p_score/n_score with one gamma over a grid of n_grid values up to g_top;
 # "mixing_gamma" walks that gamma from 1 to where the class means meet. The
-# search itself (DySyn_DyS per candidate, smallest distance wins) is the same
-# for every source. The third returned value is the selected m or gamma.
+# search itself is the same for every source: DySyn_DyS scores each candidate
+# by its mean distance over DYSYN_BIN_SIZES, and the smallest mean wins. The
+# second returned value is that mean distance, the third the selected m or gamma.
 def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, distributions_dir=None, return_metadata=False,
           scores_source="synthetic", p_score=None, n_score=None, n_grid=40, g_top="max"):
     # MF = np.arange(0.2, 0.7, 0.2) # mudar de 0.2 a 0.7
@@ -124,7 +125,7 @@ def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, dis
         if measure == "sord":
             rQnt = DySyn_SORD(test_p, test_n, ts)  # Implement DySyn_SORD separately
         else:
-            rQnt = DySyn_DyS(test_p, test_n, ts, measure)  # was only [10] for bins, but now we use a range of bins
+            rQnt = DySyn_DyS(test_p, test_n, ts, measure)
 
         distances.append(rQnt[1])
         results.append(rQnt[0][0])
@@ -150,7 +151,21 @@ def DySyn(ts, measure, MF=np.arange(0.1, 1.0, 0.2), write_distribution=None, dis
 
     return response
 
-def DySyn_DyS(p_score, n_score, test, measure="hellinger", b_sizes = list(range(2, 21, 2)) + [30]):
+# Bin counts DySyn_DyS fits each candidate on. 2 is left out on purpose: with 2
+# bins a histogram is one number (the share of scores >= 0.5), so one alpha
+# makes any candidate's mixture match the test bag exactly and its distance is
+# only ternary-search leftover. The minimum over bins was therefore always the
+# 2-bin value, and the candidate pick was noise (true m picked in 22% of 300
+# MoSS(0.3) bags vs 89% with this rule). History: the repo used a fixed [10]
+# until 2026-08-13; the authors' R DySyn_DyS (icdm21_paper) resets its distance
+# vector inside the bin loop, so it effectively compares the 30-bin distance.
+DYSYN_BIN_SIZES = list(range(4, 21, 2)) + [30]
+
+# One candidate reference (p_score, n_score) against the test scores: per bin
+# count, the alpha whose mixture is closest to the test histogram and the
+# distance there. Returns [prevalences from the median alpha, mean distance]:
+# the mean is the candidate's score when DySyn compares candidates.
+def DySyn_DyS(p_score, n_score, test, measure="hellinger", b_sizes=DYSYN_BIN_SIZES):
     results = []
     vDistAll = []
 
@@ -167,7 +182,7 @@ def DySyn_DyS(p_score, n_score, test, measure="hellinger", b_sizes = list(range(
         vDistAll.append(f(best_alpha))
 
     median_result = np.median(results)
-    return [np.array([round(median_result, 2), 1 - round(median_result, 2)]), min(vDistAll)]
+    return [np.array([round(median_result, 2), 1 - round(median_result, 2)]), float(np.mean(vDistAll))]
 
 def PNTDiff(pos, neg, test, pos_prop):
     p_w = pos_prop / len(pos)

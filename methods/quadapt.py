@@ -1,6 +1,6 @@
 import numpy as np
 
-from .quantifiers import CC, PCC, T50, DySyn, HDy, SMM
+from .quantifiers import CC, PCC, T50, DySyn, DySyn_DyS, DySyn_SORD, HDy, SMM
 from .quantifiers_utils import getTPRandFPRbyThreshold, MoSS, reference_candidates
 
 # Reference scores the {base}Syn quantifiers calibrate on, in MoSS layout
@@ -11,11 +11,16 @@ from .quantifiers_utils import getTPRandFPRbyThreshold, MoSS, reference_candidat
 # DySyn call already made with the same flag and return_metadata=True (on real
 # scores the search is deterministic, so one call per test batch can serve the
 # whole family).
+# scores_source "recommender" runs QuaDapt_Recommender instead (it needs
+# p_score/n_score and takes n_grid) and returns the scores it chose.
 def selected_reference(ts, measure, MF_dysyn, dysyn_result=None, **dysyn_kwargs):
     if dysyn_kwargs.get("scores_source", "synthetic") == "synthetic":
         rQnt = dysyn_result if dysyn_result is not None else DySyn(ts, measure, MF_dysyn)
         return MoSS(1000, 0.5, rQnt[2])
 
+    if dysyn_result is None and dysyn_kwargs["scores_source"] == "recommender":
+        rec_kwargs = {k: v for k, v in dysyn_kwargs.items() if k != "scores_source"}
+        dysyn_result = QuaDapt_Recommender(ts, measure=measure, MF=MF_dysyn, **rec_kwargs)
     if dysyn_result is None:
         dysyn_result = DySyn(ts, measure, MF_dysyn, return_metadata=True, **dysyn_kwargs)
     p_score = dysyn_result[3]["selected_p_scores"]
@@ -168,3 +173,89 @@ def HDySyn(ts, MF=np.arange(0.1, 1.0, 0.2), **source_kwargs):
 
     best_result = round(results[np.argmin(distances)], 2)
     return [np.array([best_result, 1 - best_result]), min(distances), params[np.argmin(distances)]]
+
+# The reference sources QuaDapt_Recommender compares, in tie-break order: on
+# equal distances argmin keeps the first, so the simplest reference wins.
+#   "training"  - the model's own cross-validated training scores, unchanged.
+#   "gamma1"    - DySyn over the mixing-gamma reshapes of the training scores
+#                 (scores_source "mixing_gamma": gamma from 1 to where the class
+#                 means meet).
+#   "synthetic" - DySyn over MoSS(1000, 0.5, m) for m in MF (the paper's DySyn).
+RECOMMENDER_SOURCES = ("training", "gamma1", "synthetic")
+
+# QuaDapt_Recommender: run the DyS search over each source, keep the one whose
+# best reference is closest to the test scores ts, and hand its scores to the
+# quantifiers. Every distance comes from the same DySyn_DyS (or DySyn_SORD) call
+# with the same measure -- for DySyn_DyS the mean over DYSYN_BIN_SIZES -- so
+# they are comparable across sources.
+#
+# Returns a DySyn-shaped result, [prevalences, distance, param, metadata], so
+# the {base}Syn functions take it as dysyn_result (with scores_source
+# "recommender"). param is the winner's shape parameter: gamma for "training"
+# (1.0) and "gamma1", m for "synthetic". metadata holds the selected scores --
+# the exact sample whose distance won, never a fresh MoSS draw -- the chosen
+# source and, per source, its distance, DyS estimate and parameter.
+#
+# gamma1's grid starts at gamma = 1, i.e. the (clipped) training scores, so
+# gamma1 can never lose to "training" by more than the clipping. When gamma1
+# wins at gamma = 1 the chosen source is reported as "training".
+#
+# gamma1_result / synthetic_result reuse DySyn searches already made for this
+# batch with return_metadata=True (the gamma1 search is deterministic).
+def QuaDapt_Recommender(ts, p_score, n_score, measure="topsoe", MF=np.arange(0.1, 1.0, 0.2), n_grid=40,
+                        gamma1_result=None, synthetic_result=None):
+    p_score = np.asarray(p_score, dtype=float)
+    n_score = np.asarray(n_score, dtype=float)
+
+    # Same per-candidate search DySyn runs, on the training scores as they are.
+    if measure == "sord":
+        training = DySyn_SORD(p_score, n_score, ts)
+    else:
+        training = DySyn_DyS(p_score, n_score, ts, measure)
+
+    if gamma1_result is None:
+        gamma1_result = DySyn(ts, measure, MF, return_metadata=True, scores_source="mixing_gamma",
+                              p_score=p_score, n_score=n_score, n_grid=n_grid)
+    if synthetic_result is None:
+        synthetic_result = DySyn(ts, measure, MF, return_metadata=True, scores_source="synthetic")
+
+    per_source = {
+        "training": {
+            "alpha": float(training[0][0]),
+            "distance": float(training[1]),
+            "param": 1.0,
+            "p_scores": p_score,
+            "n_scores": n_score,
+        },
+    }
+    for name, result in (("gamma1", gamma1_result), ("synthetic", synthetic_result)):
+        per_source[name] = {
+            "alpha": float(result[0][0]),
+            "distance": float(result[1]),
+            "param": float(result[2]),
+            "p_scores": result[3]["selected_p_scores"],
+            "n_scores": result[3]["selected_n_scores"],
+        }
+
+    distances = [per_source[name]["distance"] for name in RECOMMENDER_SOURCES]
+    winner = RECOMMENDER_SOURCES[int(np.argmin(distances))]
+    best = per_source[winner]
+    chosen_source = "training" if winner == "gamma1" and best["param"] == 1.0 else winner
+
+    alpha = round(best["alpha"], 2)
+    return [
+        np.array([alpha, 1 - alpha]),
+        best["distance"],
+        best["param"],
+        {
+            "selected_p_scores": best["p_scores"],
+            "selected_n_scores": best["n_scores"],
+            "selected_mf": best["param"],
+            "scores_source": "recommender",
+            "chosen_source": chosen_source,
+            "winning_search": winner,
+            "g_meet": gamma1_result[3].get("g_meet"),
+            **{f"{name}_{key}": per_source[name][key]
+               for name in RECOMMENDER_SOURCES for key in ("distance", "alpha", "param")},
+        },
+    ]

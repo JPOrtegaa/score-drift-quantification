@@ -67,6 +67,8 @@ from methods.quadapt import (
     MS2Syn,
     SMMSyn,
     HDySyn,
+    QuaDapt_Recommender,
+    RECOMMENDER_SOURCES,
 )
 from methods.quantifiers_utils import getTPRandFPRbyThreshold
 from methods.drift_detectors import BatchContext, CDT, DETECTORS, build_detector
@@ -76,7 +78,10 @@ import argparse
 
 # Root folder for all per-dataset output (results CSV, distances.csv,
 # test_scores/, distributions). Each dataset gets its own subfolder underneath.
-RESULTS_ROOT = os.path.join("results", "ovr_results_all_variants_remaining")
+# Runs from before DySyn_DyS scored candidates by the mean distance over bins
+# 4-30 (it took the minimum over 2-30, i.e. the 2-bin value) are not comparable
+# for the DySyn, {base}_syn, {base}_gamma(1) and {base}_rec variants.
+RESULTS_ROOT = os.path.join("results", "ovr_results_recommender")
 
 # Toggle persistence of score distributions: training distributions, per-batch
 # test scores (with the true label of every score), and the DySyn selected
@@ -170,9 +175,30 @@ RESHAPE_VARIANTS = {
     "gamma1": {"scores_source": "mixing_gamma", "n_grid": 40},
 }
 
+# QuaDapt_Recommender (methods/quadapt.py): on every batch, run the DyS search
+# over the model's training scores, the gamma1 reshapes of them and the MoSS
+# synthetic scores, keep the source closest to the test scores and feed its
+# scores to the whole {base}_{RECOMMENDER_SUFFIX} family (base in GATED_BASES).
+# HDy runs on the chosen scores directly (DyS picks the reference, not HDy).
+# The synthetic source uses the exact MoSS sample DySyn selected, so the
+# {base}_syn quantifiers (which redraw) are left untouched. RECOMMENDER_PARAMS
+# go to QuaDapt_Recommender; a RESHAPE_VARIANTS entry with the same
+# mixing_gamma settings shares its gamma1 search with the recommender.
+RUN_RECOMMENDER = True
+RECOMMENDER_SUFFIX = "rec"
+RECOMMENDER_PARAMS = {"n_grid": 40}
+
+# Toggle the per-batch recommender trace: <RESULTS_ROOT>/<dataset>/
+# recommender_trace.csv, one row per (batch, model) with the source the
+# recommender chose (chosen_source: training / gamma1 / synthetic), its
+# parameter, DyS estimate and distance, and the distance, estimate and
+# parameter of every source it compared. The chosen scores themselves go to
+# the recommender_* columns of the test_scores/ batch files (SAVE_DISTRIBUTIONS).
+SAVE_RECOMMENDER_TRACE = True
+
 # Toggle the per-batch reshape trace: <RESULTS_ROOT>/<dataset>/reshape_trace.csv,
 # one row per (batch, model, variant) with the selected gamma, the DyS estimate
-# and distance at it, and the model's full-mixing gammas g_max_pos/g_max_neg
+# and mean distance at it, and the model's full-mixing gammas g_max_pos/g_max_neg
 # ("shared_gamma") or the gamma where the class means meet g_meet ("mixing_gamma").
 SAVE_RESHAPE_TRACE = True
 
@@ -234,7 +260,9 @@ def persist_training_distributions(dataset_dir, classifiers, validation_scores):
 # incoming_test_labels holds the true label of every incoming test score, in the
 # same order: the 0/1 one-vs-rest label for a binary model, the original class
 # for the multiclass one.
-def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_scores, selected_p_scores=None, selected_n_scores=None, incoming_test_labels=None):
+# recommender is the QuaDapt_Recommender result of this batch (binary models
+# with RUN_RECOMMENDER only): its chosen source and the exact scores it chose.
+def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_scores, selected_p_scores=None, selected_n_scores=None, incoming_test_labels=None, recommender=None):
     if not SAVE_DISTRIBUTIONS:
         return
     file_name = f"batch_{batch_index:04d}_{sanitize_model_name(model_id)}.csv"
@@ -247,6 +275,11 @@ def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_s
         "selected_p_scores": serialize_scores(selected_p_scores),
         "selected_n_scores": serialize_scores(selected_n_scores),
     }
+    if recommender is not None:
+        row["recommender_source"] = recommender["chosen_source"]
+        row["recommender_param"] = recommender["selected_mf"]
+        row["recommender_p_scores"] = serialize_scores(recommender["selected_p_scores"])
+        row["recommender_n_scores"] = serialize_scores(recommender["selected_n_scores"])
     pd.DataFrame([row]).to_csv(file_path, index=False)
 
 # Run each detector on one batch and keep what it computed: the drift flags
@@ -286,16 +319,18 @@ def persist_ibdd_batch_image(dataset_dir, batch_index, detector, ctx, labels, st
         drift=drift,
     )
 
-def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache=None):
+def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache=None, recommender_cache=None):
     """Returns a dictionary mapping quantifier names to their callable functions.
 
     reshape_cache collects the DySyn search of every RESHAPE_VARIANTS entry run
     on this batch ({suffix: DySyn result with metadata}), so the whole
     {base}_{suffix} family shares one search and the caller can trace it.
+    recommender_cache does the same for QuaDapt_Recommender ({"result": ...}).
     """
     measure = SYN_MEASURE
     MF_dysyn = np.arange(0.1, 1.0, 0.2)
     reshape_cache = {} if reshape_cache is None else reshape_cache
+    recommender_cache = {} if recommender_cache is None else recommender_cache
 
     def reshaped_dysyn(suffix):
         if suffix not in reshape_cache:
@@ -315,6 +350,29 @@ def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cac
         for base, syn_fn in syn_family.items():
             reshaped_map[f"{base}_{suffix}"] = lambda fn=syn_fn, s=suffix, kw=source_kwargs: fn(
                 test_scores, measure=measure, MF_dysyn=MF_dysyn, dysyn_result=reshaped_dysyn(s), **kw)
+
+    # The RESHAPE_VARIANTS entry whose search is the recommender's gamma1 source.
+    gamma1_kwargs = {"scores_source": "mixing_gamma", "n_grid": RECOMMENDER_PARAMS.get("n_grid", 40)}
+    gamma1_suffix = next((s for s, kw in RESHAPE_VARIANTS.items() if kw == gamma1_kwargs), None)
+
+    def recommender():
+        if "result" not in recommender_cache:
+            recommender_cache["result"] = QuaDapt_Recommender(
+                test_scores, pos_scores, neg_scores, measure=measure, MF=MF_dysyn,
+                gamma1_result=reshaped_dysyn(gamma1_suffix) if gamma1_suffix else None,
+                **RECOMMENDER_PARAMS,
+            )
+        return recommender_cache["result"]
+
+    if RUN_RECOMMENDER:
+        rec = RECOMMENDER_SUFFIX
+        reshaped_map[f"DyS_{rec}"] = lambda: recommender()[0]
+        reshaped_map[f"HDy_{rec}"] = lambda: HDy(
+            recommender()[3]["selected_p_scores"], recommender()[3]["selected_n_scores"], test_scores)[0]
+        for base, syn_fn in syn_family.items():
+            reshaped_map[f"{base}_{rec}"] = lambda fn=syn_fn: fn(
+                test_scores, measure=measure, MF_dysyn=MF_dysyn, dysyn_result=recommender(),
+                scores_source="recommender")
 
     return reshaped_map | {
         "CC": lambda: CC(test_scores, thr=0.5),
@@ -602,7 +660,8 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
 
         # Get quantifier map with all necessary parameters
         reshape_cache = {}
-        quantifier_map = get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache)
+        recommender_cache = {}
+        quantifier_map = get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache, recommender_cache)
 
         results = {}
         selected_p_scores = None
@@ -667,6 +726,23 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             for suffix, dysyn_result in reshape_cache.items()
         ]
 
+        # One row with the source the recommender chose and what every source
+        # measured, if any {base}_rec quantifier ran on this batch.
+        recommender = recommender_cache["result"][3] if "result" in recommender_cache else None
+        recommender_trace = []
+        if recommender is not None:
+            rec_result = recommender_cache["result"]
+            recommender_trace.append({
+                "model_id": model_id,
+                "chosen_source": recommender["chosen_source"],
+                "param": rec_result[2],
+                "alpha": rec_result[0][0],
+                "distance": rec_result[1],
+                **{f"{name}_{key}": recommender[f"{name}_{key}"]
+                   for name in RECOMMENDER_SOURCES for key in ("distance", "alpha", "param")},
+                "g_meet": recommender["g_meet"],
+            })
+
         metadata = {
             "batch_index": batch_index,
             "model_id": model_id,
@@ -676,6 +752,8 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "selected_n_scores": selected_n_scores,
             "detector_trace": detector_trace,
             "reshape_trace": reshape_trace,
+            "recommender": recommender,
+            "recommender_trace": recommender_trace,
         }
 
     else: # Multiclass
@@ -702,6 +780,8 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "selected_n_scores": None,
             "detector_trace": [],
             "reshape_trace": [],
+            "recommender": None,
+            "recommender_trace": [],
         }
 
     return results, metadata
@@ -764,8 +844,9 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
     """Process a single batch - designed for parallel execution.
 
     Returns the per-quantifier results of the batch, the detector trace rows
-    (one per detector and model, see evaluate_detectors) and the reshape trace
-    rows (one per model and RESHAPE_VARIANTS entry), both tagged with batch_index.
+    (one per detector and model, see evaluate_detectors), the reshape trace
+    rows (one per model and RESHAPE_VARIANTS entry) and the recommender trace
+    rows (one per model), all tagged with batch_index.
     """
     # Dataset-level drift detectors (IBDD) only see the batch features, which
     # every one-vs-rest model shares, so each flag is computed once here.
@@ -781,6 +862,7 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
 
     batch_result = {}
     reshape_rows = []
+    recommender_rows = []
     for cls in tests:
         binary_test = tests[cls]
         binary_classifier = classifiers[cls]
@@ -795,6 +877,7 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
         ) # put binary quantifiers only.
         trace_rows.extend(score_metadata["detector_trace"])
         reshape_rows.extend(score_metadata["reshape_trace"])
+        recommender_rows.extend(score_metadata["recommender_trace"])
         persist_batch_scores(
             test_scores_dir,
             batch_index,
@@ -803,6 +886,7 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
             score_metadata["selected_p_scores"],
             score_metadata["selected_n_scores"],
             incoming_test_labels=score_metadata["incoming_test_labels"],
+            recommender=score_metadata["recommender"],
         )
     
     # Also get multiclass quantifiers (skipped entirely when RUN_MULTICLASS is
@@ -834,8 +918,9 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
     result = handle_batch_results(batch_result, multiclass_result, test_df.iloc[idx], quantifiers['binary'], batch_index, classes)
     trace_rows = [{"batch_index": batch_index, **row} for row in trace_rows]
     reshape_rows = [{"batch_index": batch_index, **row} for row in reshape_rows]
+    recommender_rows = [{"batch_index": batch_index, **row} for row in recommender_rows]
 
-    return result, trace_rows, reshape_rows
+    return result, trace_rows, reshape_rows, recommender_rows
 
 
 def test_one_vs_rest_classifiers(y_validation, tests, test_df, classifiers, quantifiers, classifier, validation_scores, qnt_models, test_scores_dir, classes, batch_indices=None, n_jobs=-1, dataset_detectors=None, dataset_dir=None):
@@ -855,8 +940,8 @@ def test_one_vs_rest_classifiers(y_validation, tests, test_df, classifiers, quan
     dataset_dir : str, default=None
         Dataset output folder; the IBDD batch images go to <dataset_dir>/ibdd/.
 
-    Returns one (results, detector trace rows, reshape trace rows) triple per
-    batch, in batch order.
+    Returns one (results, detector trace rows, reshape trace rows, recommender
+    trace rows) tuple per batch, in batch order.
     """
     if batch_indices is None:
         upp = UPP(batch_size=UPP_BATCH_SIZE, n_prevalences=100, repeats=10, random_state=42)
@@ -1115,6 +1200,12 @@ def process_single_dataset(dataset_path):
             raise ValueError(f"RESHAPE_VARIANTS suffix {suffix!r} clashes with a drift detector name")
         quantifiers["binary"] += [f"{base}_{suffix}" for base in GATED_BASES]
 
+    # QuaDapt_Recommender family: the whole family, on every batch.
+    if RUN_RECOMMENDER:
+        if RECOMMENDER_SUFFIX in DETECTORS or RECOMMENDER_SUFFIX in RESHAPE_VARIANTS:
+            raise ValueError(f"RECOMMENDER_SUFFIX {RECOMMENDER_SUFFIX!r} clashes with a detector or reshape variant")
+        quantifiers["binary"] += [f"{base}_{RECOMMENDER_SUFFIX}" for base in GATED_BASES]
+
     # PWK and HDx are only ever called through the multiclass map, so fitting
     # them (HDx in particular is expensive on wide datasets) is skipped too.
     qnt_models = train_quantifiers(train_df) if RUN_MULTICLASS else None
@@ -1139,7 +1230,7 @@ def process_single_dataset(dataset_path):
 
     # Flatten results into rows for CSV
     rows = []
-    for batch_result, _, _ in results:
+    for batch_result, _, _, _ in results:
         for quantifier, data in batch_result.items():
             row = {
                 'qnt': quantifier,
@@ -1179,7 +1270,7 @@ def process_single_dataset(dataset_path):
     # Per-batch drift detector trace: what every detector measured on every
     # batch and whether it flagged drift (the decision behind the gated
     # quantifiers).
-    trace_rows = [row for _, batch_trace, _ in results for row in batch_trace]
+    trace_rows = [row for _, batch_trace, _, _ in results for row in batch_trace]
     if SAVE_DETECTOR_TRACE and trace_rows:
         trace_df = pd.DataFrame(trace_rows)
         if test_bags is not None:
@@ -1190,7 +1281,7 @@ def process_single_dataset(dataset_path):
 
     # Per-batch reshape trace: the gamma each reshaped variant selected, with
     # its DyS estimate and distance, plus the model's full-mixing gammas.
-    reshape_rows = [row for _, _, batch_reshape in results for row in batch_reshape]
+    reshape_rows = [row for _, _, batch_reshape, _ in results for row in batch_reshape]
     if SAVE_RESHAPE_TRACE and reshape_rows:
         reshape_df = pd.DataFrame(reshape_rows)
         if test_bags is not None:
@@ -1198,6 +1289,17 @@ def process_single_dataset(dataset_path):
         reshape_path = os.path.join(dataset_dir, "reshape_trace.csv")
         reshape_df.to_csv(reshape_path, index=False)
         print(f"Reshape trace saved to: {reshape_path}")
+
+    # Per-batch recommender trace: which reference source QuaDapt_Recommender
+    # chose for each (batch, model), and the distance of every source it compared.
+    recommender_rows = [row for _, _, _, batch_rec in results for row in batch_rec]
+    if SAVE_RECOMMENDER_TRACE and recommender_rows:
+        recommender_df = pd.DataFrame(recommender_rows)
+        if test_bags is not None:
+            recommender_df.insert(1, 't', [test_bags[i] for i in recommender_df['batch_index']])
+        recommender_path = os.path.join(dataset_dir, "recommender_trace.csv")
+        recommender_df.to_csv(recommender_path, index=False)
+        print(f"Recommender trace saved to: {recommender_path}")
 
 
 if __name__ == "__main__":
