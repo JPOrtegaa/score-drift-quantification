@@ -105,3 +105,26 @@ def test_syn_family_takes_recommender_result():
     # Without a precomputed result the {base}Syn functions run the recommender.
     out = ACCSyn(ts, "topsoe", MF, scores_source="recommender", p_score=p, n_score=n)
     assert 0 <= out[0] <= 1
+
+
+@pytest.mark.parametrize("batch_index,source,kept", [
+    (0, "training", True),
+    (39, "gamma1", True),
+    (40, "training", False),
+    (999, "gamma1", False),
+    (999, "synthetic", True),
+])
+def test_batch_files_keep_recommender_scores_only_where_needed(tmp_path, batch_index, source, kept):
+    import pandas as pd
+    import ovr
+
+    assert ovr.RECOMMENDER_SCORES_BATCHES == 40
+    recommender = {"chosen_source": source, "selected_mf": 0.7,
+                   "selected_p_scores": np.array([0.9, 0.8]), "selected_n_scores": np.array([0.1, 0.2])}
+    ovr.persist_batch_scores(str(tmp_path), batch_index, 1, np.array([0.5]), recommender=recommender)
+
+    row = pd.read_csv(tmp_path / f"batch_{batch_index:04d}_1.csv", keep_default_na=False).iloc[0]
+    assert row["recommender_source"] == source
+    assert row["recommender_param"] == 0.7
+    assert (row["recommender_p_scores"] != "") == kept
+    assert (row["recommender_n_scores"] != "") == kept

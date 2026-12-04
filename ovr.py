@@ -198,6 +198,17 @@ RECOMMENDER_PARAMS = {"n_grid": 40}
 # the recommender_* columns of the test_scores/ batch files (SAVE_DISTRIBUTIONS).
 SAVE_RECOMMENDER_TRACE = True
 
+# How many test batches (batch_index < this) keep the recommender's chosen
+# scores in recommender_p_scores/recommender_n_scores. For the training and
+# gamma1 sources those are the model's whole training scores (about 1.6 MB of
+# text per file on Walking, ~176 GB on aedes if written for every batch), and
+# they can be rebuilt for any batch: training from <class>/
+# training_distributions.csv, gamma1 as reshape_scores(pos, neg, g, g) with
+# g = recommender_param. Later batches keep recommender_source and
+# recommender_param, and the scores only when the source is synthetic (the
+# MoSS sample, ~10 KB, which cannot be regenerated). None keeps every batch.
+RECOMMENDER_SCORES_BATCHES = 40
+
 # Toggle the per-batch reshape trace: <RESULTS_ROOT>/<dataset>/reshape_trace.csv,
 # one row per (batch, model, variant) with the selected gamma, the DyS estimate
 # and mean distance at it, and the model's full-mixing gammas g_max_pos/g_max_neg
@@ -263,7 +274,8 @@ def persist_training_distributions(dataset_dir, classifiers, validation_scores):
 # same order: the 0/1 one-vs-rest label for a binary model, the original class
 # for the multiclass one.
 # recommender is the QuaDapt_Recommender result of this batch (binary models
-# with RUN_RECOMMENDER only): its chosen source and the exact scores it chose.
+# with RUN_RECOMMENDER only): its chosen source and the exact scores it chose
+# (left empty past RECOMMENDER_SCORES_BATCHES unless the source is synthetic).
 def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_scores, selected_p_scores=None, selected_n_scores=None, incoming_test_labels=None, recommender=None):
     if not SAVE_DISTRIBUTIONS:
         return
@@ -280,8 +292,11 @@ def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_s
     if recommender is not None:
         row["recommender_source"] = recommender["chosen_source"]
         row["recommender_param"] = recommender["selected_mf"]
-        row["recommender_p_scores"] = serialize_scores(recommender["selected_p_scores"])
-        row["recommender_n_scores"] = serialize_scores(recommender["selected_n_scores"])
+        keep_scores = (RECOMMENDER_SCORES_BATCHES is None
+                       or batch_index < RECOMMENDER_SCORES_BATCHES
+                       or recommender["chosen_source"] == "synthetic")
+        row["recommender_p_scores"] = serialize_scores(recommender["selected_p_scores"]) if keep_scores else None
+        row["recommender_n_scores"] = serialize_scores(recommender["selected_n_scores"]) if keep_scores else None
     pd.DataFrame([row]).to_csv(file_path, index=False)
 
 # Run each detector on one batch and keep what it computed: the drift flags

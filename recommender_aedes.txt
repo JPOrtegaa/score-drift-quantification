@@ -1,6 +1,6 @@
 # Recommender experiment, aedes half: every variant except CDT (DRIFT_DETECTORS = ["ibdd"]),
 # including the new {base}_rec family, after the DySyn bin update (mean over bins 4-30).
-# Same 62 datasets as all_variants (ours + remaining). Output: results/ovr_results_recommender/<dataset>/.
+# The all_variants datasets (ours + remaining) minus the three 100-class plants ones, which crash in the 10-fold CV (classes with < 10 rows). Output: results/ovr_results_recommender/<dataset>/.
 # 16 batch workers per dataset (-j). ours first, then the remaining ones; one dataset at a time: bash <this file>
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/ours/Walking.csv > logs/recommender/Walking.log 2>&1
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/ours/Dermatology.csv > logs/recommender/Dermatology.log 2>&1
@@ -9,8 +9,6 @@ mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/ours/HAR.csv > lo
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/ours/Avila.csv > logs/recommender/Avila.log 2>&1
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/ours/Mfeat.csv > logs/recommender/Mfeat.log 2>&1
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/ours/Mfeat_icdm21.csv > logs/recommender/Mfeat_icdm21.log 2>&1
-mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/openml/dataset_1491_one-hundred-plants-margin.csv > logs/recommender/dataset_1491_one-hundred-plants-margin.log 2>&1
-mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/openml/dataset_1492_one-hundred-plants-shape.csv > logs/recommender/dataset_1492_one-hundred-plants-shape.log 2>&1
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/openml/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/recommender/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/openml/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/recommender/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
 mkdir -p logs/recommender && python ovr.py -j 16 -dts datasets/openml/dataset_313_spectrometer.csv > logs/recommender/dataset_313_spectrometer.log 2>&1
