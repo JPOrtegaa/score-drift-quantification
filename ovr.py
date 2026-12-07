@@ -72,6 +72,7 @@ from methods.quadapt import (
 )
 from methods.quantifiers_utils import getTPRandFPRbyThreshold
 from methods.drift_detectors import BatchContext, CDT, DETECTORS, build_detector
+import results_parquet
 import math
 import sys
 import argparse
@@ -214,6 +215,16 @@ RECOMMENDER_SCORES_BATCHES = 40
 # and mean distance at it, and the model's full-mixing gammas g_max_pos/g_max_neg
 # ("shared_gamma") or the gamma where the class means meet g_meet ("mixing_gamma").
 SAVE_RESHAPE_TRACE = True
+
+# Toggle the Parquet copy of each finished dataset (results_parquet.py): the
+# dataset's CSV/NPZ files become one Parquet file per table under
+# <RESULTS_ROOT>_parquet/<table>/<dataset>.parquet, read back and checked cell
+# by cell against the source files, with <RESULTS_ROOT>_parquet/_manifest/
+# <dataset>.json recording the run settings below and the check result.
+# DELETE_SOURCES_AFTER_PARQUET then removes the CSV/NPZ files, but only after a
+# check that passed; a failed conversion keeps them and the run goes on.
+WRITE_PARQUET = True
+DELETE_SOURCES_AFTER_PARQUET = True
 
 # Index of the last training bag for the synthetic datasets (see
 # datasets/synthetic/). Those files carry their own temporal batching in the `t`
@@ -1317,6 +1328,47 @@ def process_single_dataset(dataset_path):
         recommender_path = os.path.join(dataset_dir, "recommender_trace.csv")
         recommender_df.to_csv(recommender_path, index=False)
         print(f"Recommender trace saved to: {recommender_path}")
+
+    if WRITE_PARQUET:
+        persist_parquet(dataset_dir)
+
+
+# The settings that shape a run's output, kept in the Parquet manifest so a
+# results folder says how it was produced.
+def run_config():
+    return {
+        "results_root": RESULTS_ROOT,
+        "upp_batch_size": UPP_BATCH_SIZE,
+        "n_jobs": N_JOBS,
+        "drift_detectors": DRIFT_DETECTORS,
+        "detector_params": DETECTOR_PARAMS,
+        "gated_bases": GATED_BASES,
+        "use_precomputed_cdt_distances": USE_PRECOMPUTED_CDT_DISTANCES,
+        "run_multiclass": RUN_MULTICLASS,
+        "multiclass_quantifiers": MULTICLASS_QUANTIFIERS,
+        "run_base_quantifiers": RUN_BASE_QUANTIFIERS,
+        "syn_measure": SYN_MEASURE,
+        "reshape_variants": RESHAPE_VARIANTS,
+        "run_recommender": RUN_RECOMMENDER,
+        "recommender_suffix": RECOMMENDER_SUFFIX,
+        "recommender_params": RECOMMENDER_PARAMS,
+        "recommender_scores_batches": RECOMMENDER_SCORES_BATCHES,
+        "synthetic_train_last_bag": SYNTHETIC_TRAIN_LAST_BAG,
+        "save_distributions": SAVE_DISTRIBUTIONS,
+        "save_ibdd_images": SAVE_IBDD_IMAGES,
+    }
+
+def persist_parquet(dataset_dir):
+    out_dir = results_parquet.default_out_dir(os.path.join(".", RESULTS_ROOT))
+    try:
+        manifest = results_parquet.convert_dataset(dataset_dir, out_dir, verify=True, run_config=run_config(), produced_by="ovr.py")
+    except results_parquet.ConversionError as e:
+        print(f"WARNING: Parquet conversion failed, CSV/NPZ files kept: {e}")
+        return
+    print(f"Parquet saved to: {out_dir} ({manifest['parquet_bytes'] / 1e6:.1f} MB, verified)")
+    if DELETE_SOURCES_AFTER_PARQUET:
+        results_parquet.remove_sources(dataset_dir, manifest)
+        print(f"Removed the CSV/NPZ files of {dataset_dir}")
 
 
 if __name__ == "__main__":
