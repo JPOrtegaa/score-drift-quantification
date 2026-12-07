@@ -72,7 +72,7 @@ python ovr.py -dts datasets/schumacher/superconductor_data.csv > logs/corrected/
 python ovr.py -dts datasets/schumacher/turk_student_eval_data.csv > logs/corrected/schumacher/turk_student_eval_data.log 2>&1
 python ovr.py -dts datasets/schumacher/video_game_sales_data.csv > logs/corrected/schumacher/video_game_sales_data.log 2>&1
 python ovr.py -dts datasets/schumacher/yeast_data.csv > logs/corrected/schumacher/yeast_data.log 2>&1
-python ovr.py -dts datasets/schumacher/first-order-final/theorem_data.csv > logs/corrected/schumacher/theorem_data.log 2>&1
+python ovr.py -dts datasets/schumacher/theorem_data.csv > logs/corrected/schumacher/theorem_data.log 2>&1
 
 # --- synthetic ---
 python ovr.py -dts datasets/synthetic/global_covariate_shift2.csv > logs/corrected/synthetic/global_covariate_shift2.log 2>&1

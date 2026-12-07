@@ -154,12 +154,23 @@ def preprocess_yeast(df):
 
 def preprocess_theorem(df):
     """First-order Theorem Proving. Unlike the other schumacher datasets, the
-    on-disk file (first-order-theorem/all-data-raw.csv) is the *raw* prover-times
-    matrix (58 unnamed columns), so this reproduces the full data/theorem/prep.py:
-    the target `res` is which of the last five provers (att54..att58) solves the
-    problem fastest, with a 'no prover within 100' class; then id/time columns are
-    dropped, class 2 removed and class 5 folded into 2 -> 5 classes, 51 features.
+    on-disk file (theorem_data.csv) is the *raw* prover-times matrix: the UCI
+    all-data-raw file (first-order-theorem/theorem.csv, 58 columns, no header)
+    with an att1..att58 header line prepended so pd.read_csv keeps the first row.
+    This reproduces the full data/theorem/prep.py: the target `res` is which of
+    the last five provers (att54..att58) solves the problem fastest, with a
+    'no prover within 100' class; then id/time columns are dropped, class 2
+    removed and class 5 folded into 2 -> 5 classes, 51 features.
+
+    Do not feed it the UCI *processed* all-data (first-order-final/, 57 columns,
+    normalized features + label_1..label_6): its columns shift by one and the
+    labels leak into the features.
     """
+    if df.shape[1] != 58:
+        raise ValueError(
+            f"theorem_data must be the raw 58-column prover-times matrix, got "
+            f"{df.shape[1]} columns; rebuild datasets/schumacher/theorem_data.csv "
+            f"from first-order-theorem/theorem.csv (see docstring)")
     df = df.copy()
     df.columns = ['att' + str(i + 1) for i in range(df.shape[1])]
     df[df == -100] = 1000
