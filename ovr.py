@@ -618,26 +618,23 @@ def scale_dataset(df, scaler=None):
 
     return df_scaled, scaler, scaled_flag
 
+# The positive class of each one-vs-rest model, in order of first appearance.
+# Already-binary dataset: One-vs-Rest is unnecessary, a single classifier for
+# the positive class (the larger label) carries all the information. The
+# caller reads the positive prevalence directly and derives the negative one
+# as its complement.
+def ovr_positive_classes(labels):
+    classes = pd.Series(labels).unique()
+    if len(classes) == 2:
+        return [max(classes)]
+    return list(classes)
+
 def binarize_dataset(train_df):
     trains = {}
-
-    classes = train_df['class'].unique()
-
-    # Already-binary dataset: One-vs-Rest is unnecessary, a single classifier
-    # for the positive class carries all the information. The caller reads the
-    # positive prevalence directly and derives the negative one as its
-    # complement.
-    if len(classes) == 2:
-        pos_cls = max(classes)
-        bin_train_df = train_df.copy()
-        bin_train_df['class'] = (bin_train_df['class'] == pos_cls).astype(int)
-        return {pos_cls: bin_train_df}
-
-    for cls in classes:
+    for cls in ovr_positive_classes(train_df['class']):
         bin_train_df = train_df.copy()
         bin_train_df['class'] = (bin_train_df['class'] == cls).astype(int)
         trains[cls] = bin_train_df
-
     return trains
 
 def train_quantifiers(train_df):
@@ -656,48 +653,93 @@ def train_quantifiers(train_df):
 
     return models
 
-def train_classifier(train_df, fit_cdt=True):
+# Classifier of every model (one-vs-rest and multiclass), and the number of
+# folds of the cross-validation that gives its training scores.
+CV_FOLDS = 10
+
+def new_classifier():
+    return LogisticRegression(random_state=42, max_iter=2000)
+
+# One training job: a fresh classifier fitted on the rows train_idx of the
+# features X_df (all rows when None). With val_idx it returns the probabilities
+# of those validation rows stacked with their labels (one fold of the
+# cross-validation), without it the fitted model. The rows are taken from the
+# DataFrame with iloc, as the sequential loop did: a NumPy copy would change
+# the memory layout and, with it, the last digits of the probabilities.
+def _fit_job(X_df, y, train_idx=None, val_idx=None):
+    clf = new_classifier()
+    if train_idx is None:
+        clf.fit(X_df, y)
+    else:
+        clf.fit(X_df.iloc[train_idx], y[train_idx])
+    if val_idx is None:
+        return clf
+    proba = clf.predict_proba(X_df.iloc[val_idx])
+    return np.column_stack((proba, y[val_idx]))
+
+# Cross-validated training of several models on the same features at once.
+# targets maps a model key to its labels for the rows of X_df. Every fold of
+# every model and every final refit on all rows is an independent job, run on
+# n_jobs workers (default N_JOBS): a dataset with K one-vs-rest models gives
+# K x (CV_FOLDS + 1) jobs, so even a binary dataset uses CV_FOLDS + 1 workers.
+# The features go to the workers once (joblib memory-maps the DataFrame). The
+# folds are each model's StratifiedKFold(CV_FOLDS, shuffle, random_state=42)
+# split, and each model's folds are stacked in split order, so the training
+# scores come out exactly as from fitting one fold after another.
+# Returns {key: (fitted model, validation_scores, y_validation)}: each
+# validation row's probabilities with its label, and the labels alone in the
+# same (shuffled) row order.
+def cross_validated_fits(X_df, targets, n_jobs=None):
+    splits = {
+        key: list(StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=42).split(X_df, y))
+        for key, y in targets.items()
+    }
+    jobs = []
+    for key, y in targets.items():
+        jobs += [delayed(_fit_job)(X_df, y, train_idx, val_idx) for train_idx, val_idx in splits[key]]
+        jobs.append(delayed(_fit_job)(X_df, y))
+    outputs = iter(Parallel(n_jobs=N_JOBS if n_jobs is None else n_jobs, backend='loky')(jobs))
+
+    fits = {}
+    for key, y in targets.items():
+        folds = [next(outputs) for _ in range(CV_FOLDS)]
+        clf = next(outputs)
+        y_validation = np.concatenate([y[val_idx] for _, val_idx in splits[key]])
+        fits[key] = (clf, np.vstack(folds), y_validation)
+    return fits
+
+# What the binary quantifiers read from a model's cross-validated scores: the
+# TPR/FPR per threshold and the scores of each class.
+def binary_score_summary(validation_scores):
+    tpr_fpr = getTPRandFPRbyThreshold(validation_scores)
+    pos_scores = validation_scores[validation_scores[:, 2] == 1, 1].astype(float)
+    neg_scores = validation_scores[validation_scores[:, 2] == 0, 1].astype(float)
+    return tpr_fpr, pos_scores, neg_scores
+
+def fit_cdt_detector(bin_train_df):
+    cdt = CDT(classifier=RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1), **DETECTOR_PARAMS["cdt"])
+    cdt.fit(bin_train_df)
+    return cdt
+
+# One model on train_df's own labels: the multiclass classifier, or a binary
+# one (with its CDT when fit_cdt). Its folds and refit run in parallel (see
+# cross_validated_fits).
+def train_classifier(train_df, fit_cdt=True, n_jobs=None):
     X_train = train_df.drop(columns=['class'])
     y_train = train_df['class']
+    binary = len(y_train.unique()) == 2
 
-    # CDT calculation
-    cdt = None
-    if fit_cdt and len(y_train.unique()) == 2:  # Binary only
-        cdt = CDT(classifier=RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1), **DETECTOR_PARAMS["cdt"])
-        cdt.fit(train_df)
+    cdt = fit_cdt_detector(train_df) if fit_cdt and binary else None
 
-    skf = StratifiedKFold(n_splits=10, shuffle=True, random_state=42)
-    clf = LogisticRegression(random_state=42, max_iter=2000, n_jobs=-1)
-    
-    fold_scores = []
-    fold_labels = []
-    for train_idx, val_idx in skf.split(X_train, y_train):
-        X_fold_train, X_fold_val = X_train.iloc[train_idx], X_train.iloc[val_idx]
-        y_fold_train, y_fold_val = y_train.iloc[train_idx], y_train.iloc[val_idx]
+    clf, validation_scores, y_validation = cross_validated_fits(X_train, {"model": y_train.to_numpy()}, n_jobs)["model"]
 
-        clf.fit(X_fold_train, y_fold_train)
-        proba = clf.predict_proba(X_fold_val)
-        fold_scores.append(np.column_stack((proba, y_fold_val)))
-        fold_labels.append(y_fold_val.to_numpy())
-
-    clf.fit(X_train, y_train)
-    validation_scores = np.vstack(fold_scores)
-    # Labels in the same (shuffled) row order as validation_scores. The folds are
-    # concatenated in split order, which is a permutation of train_df, so the
-    # quantifiers that pair each validation prediction with its true label must
-    # use these and not train_df['class'].
-    y_validation = np.concatenate(fold_labels)
-
-    if len(y_train.unique()) > 2: # Multiclass
+    if not binary: # Multiclass
         validation_scores = validation_scores[:, :-1]  # Remove last column (labels)
         tpr_fpr = None
         pos_scores = None
         neg_scores = None
-        
     else: # Binary
-        tpr_fpr = getTPRandFPRbyThreshold(validation_scores)
-        pos_scores = validation_scores[validation_scores[:, 2] == 1, 1].astype(float)
-        neg_scores = validation_scores[validation_scores[:, 2] == 0, 1].astype(float)
+        tpr_fpr, pos_scores, neg_scores = binary_score_summary(validation_scores)
 
     return clf, tpr_fpr, pos_scores, neg_scores, validation_scores, cdt, y_validation
 
@@ -731,7 +773,11 @@ def fit_dataset_detectors(train_df, batch_size, dataset_dir=None):
         detectors[name] = detector
     return detectors
 
-def train_one_vs_rest_classifiers(trains, dataset_dir=None):
+# Train the one-vs-rest models of train_df (one per ovr_positive_classes, keyed
+# by that class, in that order) with every fold of every model in parallel
+# (cross_validated_fits), without a copy of the training set per class. CDTs,
+# when on, are fitted one model after another afterwards.
+def train_one_vs_rest_classifiers(train_df, dataset_dir=None, n_jobs=None):
     classifiers = {}
     run_cdt = "cdt" in DRIFT_DETECTORS
 
@@ -756,11 +802,26 @@ def train_one_vs_rest_classifiers(trains, dataset_dir=None):
             else:
                 thr_by_model[model] = {"lower": None, "upper": float(r.thr)}
 
+    labels = train_df['class'].to_numpy()
+    positives = ovr_positive_classes(train_df['class'])
+    # The features as the per-class copies of binarize_dataset held them: a
+    # DataFrame copy can store them in the other memory order, which moves the
+    # probabilities in their last digit (~1e-16). One copy for all models keeps
+    # the training scores bit for bit what they were.
+    X_train = train_df.copy().drop(columns=['class'])
+    fits = cross_validated_fits(X_train, {cls: (labels == cls).astype(int) for cls in positives}, n_jobs)
+
+    # Only train a fresh CDT when we are not reusing pre-computed thresholds.
+    fit_cdt = run_cdt and not USE_PRECOMPUTED_CDT_DISTANCES
     first_saved = True
-    for cls, bin_train_df in trains.items():
-        # Only train a fresh CDT when we are not reusing pre-computed thresholds.
-        fit_cdt = run_cdt and not USE_PRECOMPUTED_CDT_DISTANCES
-        clf, tpr_fpr, pos_scores, neg_scores, _, cdt, _ = train_classifier(bin_train_df, fit_cdt=fit_cdt)
+    for cls in positives:
+        clf, validation_scores, _ = fits[cls]
+        tpr_fpr, pos_scores, neg_scores = binary_score_summary(validation_scores)
+        cdt = None
+        if fit_cdt:
+            bin_train_df = train_df.copy()
+            bin_train_df['class'] = (labels == cls).astype(int)
+            cdt = fit_cdt_detector(bin_train_df)
 
         # Per-class detectors that gate this model's quantifiers (the
         # dataset-level ones are evaluated once per batch in
@@ -1322,7 +1383,6 @@ def process_single_dataset(dataset_path):
     if scaled_flag:
         test_df, _, _ = scale_dataset(test_df, scaler=train_scaler)
 
-    trains = binarize_dataset(train_df)
     tests = binarize_dataset(test_df)
 
     classes = sorted(train_df['class'].unique())
@@ -1342,7 +1402,7 @@ def process_single_dataset(dataset_path):
     batch_size = len(batch_indices[0]) if batch_indices is not None else UPP_BATCH_SIZE
     dataset_detectors = fit_dataset_detectors(train_df, batch_size, dataset_dir)
 
-    classifiers = train_one_vs_rest_classifiers(trains, dataset_dir)
+    classifiers = train_one_vs_rest_classifiers(train_df, dataset_dir)
 
     # The plain (non-OvR) classifier and its cross-validated scores only feed the
     # multiclass quantifiers, so its 10-fold fit is skipped along with them.
