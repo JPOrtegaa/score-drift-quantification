@@ -114,9 +114,11 @@ def test_syn_family_takes_recommender_result():
     (999, "gamma1", False),
     (999, "synthetic", True),
 ])
-def test_batch_files_keep_recommender_scores_only_where_needed(tmp_path, batch_index, source, kept):
+def test_batch_files_keep_recommender_scores_only_where_needed(tmp_path, monkeypatch, batch_index, source, kept):
     import pandas as pd
     import ovr
+
+    monkeypatch.setattr(ovr, "SAVE_DISTRIBUTIONS", True)  # off in the detector part run
 
     assert ovr.RECOMMENDER_SCORES_BATCHES == 40
     recommender = {"chosen_source": source, "selected_mf": 0.7,

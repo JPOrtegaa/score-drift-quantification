@@ -84,24 +84,47 @@ import argparse
 # Runs from before DySyn_DyS scored candidates by the mean distance over bins
 # 4-30 (it took the minimum over 2-30, i.e. the 2-bin value) are not comparable
 # for the DySyn, {base}_syn, {base}_gamma(1) and {base}_rec variants.
-# The detector run (QuaDapt_Detector, the {base}_det family only) writes to its
-# own folder; base, syn, {base}_ibdd and {base}_rec come from the recommender
-# run (results/ovr_results_recommender), whose UPP batches and IBDD flags are
-# the same (both seeded).
-RESULTS_ROOT = os.path.join("results", "ovr_results_detector")
+RESULTS_ROOT = os.path.join("results", "ovr_results_recommender")
+
+# Add this run to the run already in RESULTS_ROOT as a named part instead of
+# writing a run of its own (None: a run of its own). The part's CSV/NPZ files
+# go to <RESULTS_ROOT>_<part>/<dataset>/, so the run's own folders are never
+# written to, and its Parquet goes into the run's Parquet folder as
+# <table>/<dataset>+<part>.parquet (see results_parquet.py), next to the run's
+# own <dataset>.parquet files, which it leaves alone. results_parquet.load()
+# then returns both. A part should only add what the run does not have, or
+# load() repeats rows: here the {base}_det family and its trace, with the
+# outputs the recommender run already holds switched off below (base, syn,
+# {base}_ibdd and {base}_rec quantifiers, test and training scores, the IBDD
+# trace, reference and images). Its UPP batches and IBDD flags are the
+# recommender run's (both seeded), so the rows line up batch by batch.
+RESULTS_PART = "det"
+
+
+# Folder of the CSV/NPZ files this run writes (see RESULTS_PART).
+def results_source_root():
+    return RESULTS_ROOT if RESULTS_PART is None else f"{RESULTS_ROOT}_{RESULTS_PART}"
 
 # Toggle persistence of score distributions: training distributions, per-batch
 # test scores (with the true label of every score), and the DySyn selected
 # distributions (the <RESULTS_ROOT>/<dataset>/{test_scores,<class>,multiclass}
 # file structure). Set to False to skip writing them; the final
-# <dataset>_results.csv is always written.
-SAVE_DISTRIBUTIONS = True
+# <dataset>_results.csv is always written. Off in the detector part: the
+# recommender run holds the same test and training scores.
+SAVE_DISTRIBUTIONS = False
 
 # Toggle the per-batch drift detector trace: <RESULTS_ROOT>/<dataset>/
 # detector_trace.csv, one row per (batch, detector, model) with the statistic
 # the detector computed, its thresholds and the drift flag. CDT gets one row per
-# one-vs-rest model, IBDD one row per batch (model_id "all").
-SAVE_DETECTOR_TRACE = True
+# one-vs-rest model, IBDD one row per batch (model_id "all"). Off in the
+# detector part: the recommender run has the same IBDD trace, and
+# detector_qnt_trace.csv repeats the gate's statistic and flag per batch.
+SAVE_DETECTOR_TRACE = False
+
+# Toggle persistence of the fitted dataset-level detectors: their calibration
+# distances and thresholds (<dataset>/distances_<name>.csv). Off in the
+# detector part: the recommender run saved the same IBDD calibration.
+SAVE_DETECTOR_REFERENCE = False
 
 # Toggle persistence of the IBDD images: the training reference image
 # (<dataset>/ibdd/reference.npz) and the image of every test batch as IBDD
@@ -242,10 +265,10 @@ QUADAPT_DETECTOR_PARAMS = {"n_grid": 40}
 # and drift flag, the source chosen (training without drift; gamma1 or
 # synthetic with drift, or training when gamma1 wins at gamma = 1), its
 # parameter, DyS estimate and distance, and those of every source (gamma1 and
-# synthetic are empty without drift). The chosen scores go to the detector_*
-# columns of the test_scores/ batch files, kept for the first
-# QUADAPT_DETECTOR_SCORES_BATCHES batches and for synthetic picks, as for the
-# recommender (see RECOMMENDER_SCORES_BATCHES).
+# synthetic are empty without drift). The chosen scores themselves go to its
+# p_scores/n_scores columns, kept for the first QUADAPT_DETECTOR_SCORES_BATCHES
+# batches and for synthetic picks, as for the recommender (see
+# RECOMMENDER_SCORES_BATCHES).
 SAVE_QUADAPT_DETECTOR_TRACE = True
 QUADAPT_DETECTOR_SCORES_BATCHES = 40
 
@@ -292,7 +315,7 @@ def sanitize_model_name(model_id):
     return str(model_id).replace(os.sep, "_").replace("/", "_").replace(" ", "_")
 
 def build_dataset_output_dirs(dataset_name):
-    dataset_dir = os.path.join(".", RESULTS_ROOT, dataset_name)
+    dataset_dir = os.path.join(".", results_source_root(), dataset_name)
     test_scores_dir = os.path.join(dataset_dir, "test_scores")
     os.makedirs(dataset_dir, exist_ok=True)
     if SAVE_DISTRIBUTIONS:
@@ -326,20 +349,12 @@ def persist_training_distributions(dataset_dir, classifiers, validation_scores):
 # recommender is the QuaDapt_Recommender result of this batch (binary models
 # with RUN_RECOMMENDER only): its chosen source and the exact scores it chose
 # (left empty past RECOMMENDER_SCORES_BATCHES unless the source is synthetic).
-# quadapt_detector is the QuaDapt_Detector metadata (RUN_QUADAPT_DETECTOR), kept
-# the same way in the detector_* columns, plus its drift flag.
-def selector_columns(prefix, selection, batch_index, keep_batches):
-    keep_scores = (keep_batches is None
-                   or batch_index < keep_batches
-                   or selection["chosen_source"] == "synthetic")
-    return {
-        f"{prefix}_source": selection["chosen_source"],
-        f"{prefix}_param": selection["selected_mf"],
-        f"{prefix}_p_scores": serialize_scores(selection["selected_p_scores"]) if keep_scores else None,
-        f"{prefix}_n_scores": serialize_scores(selection["selected_n_scores"]) if keep_scores else None,
-    }
+def keep_selected_scores(selection, batch_index, keep_batches):
+    return (keep_batches is None
+            or batch_index < keep_batches
+            or selection["chosen_source"] == "synthetic")
 
-def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_scores, selected_p_scores=None, selected_n_scores=None, incoming_test_labels=None, recommender=None, quadapt_detector=None):
+def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_scores, selected_p_scores=None, selected_n_scores=None, incoming_test_labels=None, recommender=None):
     if not SAVE_DISTRIBUTIONS:
         return
     file_name = f"batch_{batch_index:04d}_{sanitize_model_name(model_id)}.csv"
@@ -353,10 +368,11 @@ def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_s
         "selected_n_scores": serialize_scores(selected_n_scores),
     }
     if recommender is not None:
-        row.update(selector_columns("recommender", recommender, batch_index, RECOMMENDER_SCORES_BATCHES))
-    if quadapt_detector is not None:
-        row["detector_drift"] = quadapt_detector["drift"]
-        row.update(selector_columns("detector", quadapt_detector, batch_index, QUADAPT_DETECTOR_SCORES_BATCHES))
+        keep_scores = keep_selected_scores(recommender, batch_index, RECOMMENDER_SCORES_BATCHES)
+        row["recommender_source"] = recommender["chosen_source"]
+        row["recommender_param"] = recommender["selected_mf"]
+        row["recommender_p_scores"] = serialize_scores(recommender["selected_p_scores"]) if keep_scores else None
+        row["recommender_n_scores"] = serialize_scores(recommender["selected_n_scores"]) if keep_scores else None
     pd.DataFrame([row]).to_csv(file_path, index=False)
 
 # Run each detector on one batch and keep what it computed: the drift flags
@@ -708,7 +724,7 @@ def fit_dataset_detectors(train_df, batch_size, dataset_dir=None):
                 print(f"WARNING: skipping IBDD, {len(train_df)} training rows < window of {params['window_length']}")
                 continue
         detector = build_detector(name, **params).fit(train_df.drop(columns=['class']))
-        if dataset_dir is not None:
+        if dataset_dir is not None and SAVE_DETECTOR_REFERENCE:
             detector.save_distances(os.path.join(dataset_dir, f"distances_{name}.csv"), model_id="all", overwrite=True)
             if name == "ibdd" and SAVE_IBDD_IMAGES:
                 detector.save_reference(os.path.join(dataset_dir, "ibdd", "reference.npz"))
@@ -779,6 +795,29 @@ def train_one_vs_rest_classifiers(trains, dataset_dir=None):
         }
 
     return classifiers
+
+# One detector_qnt_trace.csv row: the gate's statistic and flag, the source
+# QuaDapt_Detector chose with its estimate, distance and parameter, every
+# source's, and the chosen scores (see QUADAPT_DETECTOR_SCORES_BATCHES).
+def detector_qnt_trace_row(model_id, batch_index, det_result, gate_statistic):
+    meta = det_result[3]
+    keep_scores = keep_selected_scores(meta, batch_index, QUADAPT_DETECTOR_SCORES_BATCHES)
+    return {
+        "model_id": model_id,
+        "gate": QUADAPT_DETECTOR_GATE,
+        "gate_statistic": gate_statistic,
+        "drift": meta["drift"],
+        "chosen_source": meta["chosen_source"],
+        "param": det_result[2],
+        "alpha": det_result[0][0],
+        "distance": det_result[1],
+        **{f"{name}_{key}": meta[f"{name}_{key}"]
+           for name in DETECTOR_SOURCES for key in ("distance", "alpha", "param")},
+        "g_meet": meta["g_meet"],
+        "p_scores": serialize_scores(meta["selected_p_scores"]) if keep_scores else None,
+        "n_scores": serialize_scores(meta["selected_n_scores"]) if keep_scores else None,
+    }
+
 
 def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_models=None, y_validation=None, batch_index=None, model_id=None, dataset_flags=None, dataset_statistics=None):
     # The binary quantifiers return [positive_prevalence, 1 - positive]; index 0
@@ -888,23 +927,10 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
 
         # One row with the drift flag and the source QuaDapt_Detector chose, if
         # any {base}_det quantifier ran on this batch.
-        quadapt_detector = detector_cache["result"][3] if "result" in detector_cache else None
         detector_qnt_trace = []
-        if quadapt_detector is not None:
-            det_result = detector_cache["result"]
-            detector_qnt_trace.append({
-                "model_id": model_id,
-                "gate": QUADAPT_DETECTOR_GATE,
-                "gate_statistic": drift_statistics.get(QUADAPT_DETECTOR_GATE),
-                "drift": quadapt_detector["drift"],
-                "chosen_source": quadapt_detector["chosen_source"],
-                "param": det_result[2],
-                "alpha": det_result[0][0],
-                "distance": det_result[1],
-                **{f"{name}_{key}": quadapt_detector[f"{name}_{key}"]
-                   for name in DETECTOR_SOURCES for key in ("distance", "alpha", "param")},
-                "g_meet": quadapt_detector["g_meet"],
-            })
+        if "result" in detector_cache:
+            detector_qnt_trace.append(detector_qnt_trace_row(
+                model_id, batch_index, detector_cache["result"], drift_statistics.get(QUADAPT_DETECTOR_GATE)))
 
         metadata = {
             "batch_index": batch_index,
@@ -917,7 +943,6 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "reshape_trace": reshape_trace,
             "recommender": recommender,
             "recommender_trace": recommender_trace,
-            "quadapt_detector": quadapt_detector,
             "detector_qnt_trace": detector_qnt_trace,
         }
 
@@ -947,7 +972,6 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "reshape_trace": [],
             "recommender": None,
             "recommender_trace": [],
-            "quadapt_detector": None,
             "detector_qnt_trace": [],
         }
 
@@ -1059,7 +1083,6 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
             score_metadata["selected_n_scores"],
             incoming_test_labels=score_metadata["incoming_test_labels"],
             recommender=score_metadata["recommender"],
-            quadapt_detector=score_metadata["quadapt_detector"],
         )
     
     # Also get multiclass quantifiers (skipped entirely when RUN_MULTICLASS is
@@ -1511,6 +1534,7 @@ def process_single_dataset(dataset_path):
 def run_config():
     return {
         "results_root": RESULTS_ROOT,
+        "results_part": RESULTS_PART,
         "upp_batch_size": UPP_BATCH_SIZE,
         "n_jobs": N_JOBS,
         "drift_detectors": DRIFT_DETECTORS,
@@ -1534,13 +1558,18 @@ def run_config():
         "quadapt_detector_scores_batches": QUADAPT_DETECTOR_SCORES_BATCHES,
         "synthetic_train_last_bag": SYNTHETIC_TRAIN_LAST_BAG,
         "save_distributions": SAVE_DISTRIBUTIONS,
+        "save_detector_trace": SAVE_DETECTOR_TRACE,
+        "save_detector_reference": SAVE_DETECTOR_REFERENCE,
         "save_ibdd_images": SAVE_IBDD_IMAGES,
     }
 
+# The Parquet goes to RESULTS_ROOT's Parquet folder, as RESULTS_PART of that
+# run when set (the source files are under results_source_root()).
 def persist_parquet(dataset_dir):
     out_dir = results_parquet.default_out_dir(os.path.join(".", RESULTS_ROOT))
     try:
-        manifest = results_parquet.convert_dataset(dataset_dir, out_dir, verify=True, run_config=run_config(), produced_by="ovr.py")
+        manifest = results_parquet.convert_dataset(dataset_dir, out_dir, verify=True, run_config=run_config(), produced_by="ovr.py",
+                                                   part=RESULTS_PART)
     except results_parquet.ConversionError as e:
         print(f"WARNING: Parquet conversion failed, CSV/NPZ files kept: {e}")
         return

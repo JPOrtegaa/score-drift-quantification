@@ -25,7 +25,14 @@ written on its own and runs from different hosts merge by copying folders):
         _extra/<dataset>/...                    any file this module does not know, copied as is
 
 Every table has a fixed schema (SCHEMAS) with a leading `dataset` column, so
-the files of all datasets and runs read back together. Columns a source file
+the files of all datasets and runs read back together.
+
+Parts: a later run that only adds quantifiers to an existing run (e.g. the
+detector run, {base}_det, on top of the recommender run) is converted with
+part="det" into the same Parquet folder. Its files are <table>/<dataset>+det.parquet
+and _manifest/<dataset>+det.json, so the existing <dataset>.parquet files are
+never touched, and load() returns the run and all its parts together (pass
+parts= to pick). A part should hold only what is new, or load() repeats rows. Columns a source file
 does not have (`t` outside the synthetic datasets, `g_meet` in older runs, the
 recommender/detector columns outside their runs) are null. A source column
 that is not in the schema stops the conversion instead of being dropped: add it
@@ -38,6 +45,7 @@ are numbers in some datasets and names in others. The manifest's
 Usage:
     python results_parquet.py convert results/ovr_results_recommender --datasets wine zoo
     python results_parquet.py verify  results/ovr_results_recommender --datasets wine
+    python results_parquet.py convert results/ovr_results_recommender_det --part det --out results/ovr_results_recommender_parquet
     df = results_parquet.load("results/ovr_results_recommender_parquet", "results", dataset="wine")
 """
 import argparse
@@ -101,7 +109,7 @@ SCHEMAS = {
         ("training_distance", F64), ("training_alpha", F64), ("training_param", F64),
         ("gamma1_distance", F64), ("gamma1_alpha", F64), ("gamma1_param", F64),
         ("synthetic_distance", F64), ("synthetic_alpha", F64), ("synthetic_param", F64),
-        ("g_meet", F64)),
+        ("g_meet", F64), ("p_scores", L_F64), ("n_scores", L_F64)),
     # One row per fitted detector: CDT has one per one-vs-rest model (from
     # distances.csv), the dataset-level detectors one with model_id "all" (from
     # distances_<name>.csv). A legacy distances.csv with a single `thr` column
@@ -116,9 +124,7 @@ SCHEMAS = {
         ("incoming_test_scores", L_F64), ("incoming_test_labels", L_I64),
         ("selected_p_scores", L_F64), ("selected_n_scores", L_F64),
         ("recommender_source", STR), ("recommender_param", F64),
-        ("recommender_p_scores", L_F64), ("recommender_n_scores", L_F64),
-        ("detector_drift", BOOL), ("detector_source", STR), ("detector_param", F64),
-        ("detector_p_scores", L_F64), ("detector_n_scores", L_F64)),
+        ("recommender_p_scores", L_F64), ("recommender_n_scores", L_F64)),
     "test_scores_multiclass": _schema(
         ("batch_index", I64), ("model_id", STR),
         ("incoming_test_scores", L2_F64), ("incoming_test_labels", L_STR),
@@ -393,12 +399,25 @@ def _git_commit():
         return {"commit": None, "dirty": None}
 
 
-def _table_path(out_run_dir, table, dataset):
-    return os.path.join(out_run_dir, table, f"{dataset}.parquet")
+PART_SEP = "+"
 
 
-def _manifest_path(out_run_dir, dataset):
-    return os.path.join(out_run_dir, "_manifest", f"{dataset}.json")
+# File stem of a dataset's tables and manifest: <dataset>, or <dataset>+<part>
+# for a part (see the module docstring).
+def _stem(dataset, part=None):
+    if part is None:
+        return dataset
+    if not part or PART_SEP in part or os.sep in part or "/" in part:
+        raise ValueError(f"invalid part name {part!r}")
+    return f"{dataset}{PART_SEP}{part}"
+
+
+def _table_path(out_run_dir, table, dataset, part=None):
+    return os.path.join(out_run_dir, table, f"{_stem(dataset, part)}.parquet")
+
+
+def _manifest_path(out_run_dir, dataset, part=None):
+    return os.path.join(out_run_dir, "_manifest", f"{_stem(dataset, part)}.json")
 
 
 def _write_atomic_parquet(arrow_table, path):
@@ -408,9 +427,12 @@ def _write_atomic_parquet(arrow_table, path):
     os.replace(tmp, path)
 
 
-def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=False, run_config=None, produced_by="results_parquet.py"):
+def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=False, run_config=None, produced_by="results_parquet.py",
+                    part=None):
     """Convert one dataset folder to Parquet tables under out_run_dir.
 
+    With part, the tables are written as a part of the run already in
+    out_run_dir (<dataset>+<part>.parquet), leaving its own tables alone.
     Returns the manifest dict. With verify=True the written tables are read
     back and compared with every source file (see verify_dataset); a mismatch
     raises ConversionError and the manifest records verified=False.
@@ -486,20 +508,20 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
         raise ConversionError(f"{dataset}: multiclass labels mix types {sorted(label_kinds)}")
     class_dtype = "int" if class_ids and all(re.fullmatch(r"-?\d+", c) for c in class_ids) else "str"
 
-    # Drop this dataset's old tables first, so a table the source no longer
-    # has does not survive from an earlier conversion.
+    # Drop this dataset's old tables first (of this part only), so a table the
+    # source no longer has does not survive from an earlier conversion.
     for table in SCHEMAS:
-        stale = _table_path(out_run_dir, table, dataset)
+        stale = _table_path(out_run_dir, table, dataset, part)
         if os.path.exists(stale):
             os.remove(stale)
-    extra_dir = os.path.join(out_run_dir, "_extra", dataset)
+    extra_dir = os.path.join(out_run_dir, "_extra", _stem(dataset, part))
     if os.path.isdir(extra_dir):
         shutil.rmtree(extra_dir)
 
     row_counts = {}
     for table, b in builders.items():
         arrow_table = b.to_arrow()
-        _write_atomic_parquet(arrow_table, _table_path(out_run_dir, table, dataset))
+        _write_atomic_parquet(arrow_table, _table_path(out_run_dir, table, dataset, part))
         row_counts[table] = arrow_table.num_rows
 
     for rel in sources.get("_extra", []):
@@ -510,6 +532,7 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
     manifest = {
         "format_version": FORMAT_VERSION,
         "dataset": dataset,
+        "part": part,
         "complete": complete,
         "source_dir": os.path.abspath(dataset_dir),
         "host": socket.gethostname(),
@@ -522,7 +545,7 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
         "results_classes": results_classes,
         "source_files": {t: len(r) for t, r in sorted(sources.items())},
         "source_bytes": sum(os.path.getsize(os.path.join(dataset_dir, r)) for rels in sources.values() for r in rels),
-        "parquet_bytes": sum(os.path.getsize(_table_path(out_run_dir, t, dataset)) for t in builders),
+        "parquet_bytes": sum(os.path.getsize(_table_path(out_run_dir, t, dataset, part)) for t in builders),
         "rows": row_counts,
         "headers": headers,
         "extra_files": sources.get("_extra", []),
@@ -541,7 +564,7 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
 
 
 def _write_manifest(out_run_dir, manifest):
-    path = _manifest_path(out_run_dir, manifest["dataset"])
+    path = _manifest_path(out_run_dir, manifest["dataset"], manifest.get("part"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -595,7 +618,7 @@ class _Checker:
         return self.check(False, where + f": unsupported type {typ}")
 
 
-def verify_dataset(dataset_dir, out_run_dir, manifest=None):
+def verify_dataset(dataset_dir, out_run_dir, manifest=None, part=None):
     """Compare every source file of the dataset with the Parquet tables.
 
     Checks that each source file is accounted for, that the tables hold exactly
@@ -606,14 +629,15 @@ def verify_dataset(dataset_dir, out_run_dir, manifest=None):
     dataset_dir = os.path.normpath(dataset_dir)
     dataset = os.path.basename(dataset_dir)
     if manifest is None:
-        with open(_manifest_path(out_run_dir, dataset), encoding="utf-8") as f:
+        with open(_manifest_path(out_run_dir, dataset, part), encoding="utf-8") as f:
             manifest = json.load(f)
+    part = manifest.get("part")
     label_kind = manifest.get("multiclass_label_dtype")
     sources = classify_dataset_files(dataset_dir)
     chk = _Checker()
     tables = {}
     for table in SCHEMAS:
-        path = _table_path(out_run_dir, table, dataset)
+        path = _table_path(out_run_dir, table, dataset, part)
         if os.path.exists(path):
             t = pq.read_table(path)
             if t.schema.remove_metadata() != SCHEMAS[table]:
@@ -624,7 +648,7 @@ def verify_dataset(dataset_dir, out_run_dir, manifest=None):
     for table, rels in sources.items():
         if table == "_extra":
             for rel in rels:
-                copy = os.path.join(out_run_dir, "_extra", dataset, rel)
+                copy = os.path.join(out_run_dir, "_extra", _stem(dataset, part), rel)
                 same = os.path.exists(copy) and _same_bytes(os.path.join(dataset_dir, rel), copy)
                 chk.check(same, f"_extra/{rel}: copy missing or different")
             continue
@@ -768,26 +792,62 @@ def remove_sources(dataset_dir, manifest):
 # ---------------------------------------------------------------------------
 
 def datasets(run_dir):
-    """Datasets of a converted run (from its manifests)."""
+    """Datasets of a converted run (from its manifests, parts included)."""
     folder = os.path.join(run_dir, "_manifest")
-    return sorted(f[:-5] for f in os.listdir(folder) if f.endswith(".json")) if os.path.isdir(folder) else []
+    if not os.path.isdir(folder):
+        return []
+    return sorted({f[:-5].split(PART_SEP)[0] for f in os.listdir(folder) if f.endswith(".json")})
 
 
-def manifest(run_dir, dataset):
-    with open(_manifest_path(run_dir, dataset), encoding="utf-8") as f:
+def parts(run_dir, dataset):
+    """Parts converted for a dataset (None is the run's own tables)."""
+    folder = os.path.join(run_dir, "_manifest")
+    found = []
+    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if f == f"{dataset}.json":
+            found.insert(0, None)
+        elif f.startswith(dataset + PART_SEP) and f.endswith(".json"):
+            found.append(f[len(dataset) + 1:-5])
+    return found
+
+
+def manifest(run_dir, dataset, part=None):
+    with open(_manifest_path(run_dir, dataset, part), encoding="utf-8") as f:
         return json.load(f)
 
 
-def load(run_dir, table, dataset=None, columns=None, filters=None):
+# Table files of one dataset: its own and every part's, or those in wanted
+# (part names, None for the run's own).
+def _dataset_table_paths(run_dir, table, dataset, wanted=None):
+    folder = os.path.join(run_dir, table)
+    if not os.path.isdir(folder):
+        return []
+    paths = []
+    for f in sorted(os.listdir(folder)):
+        if f == f"{dataset}.parquet":
+            part = None
+        elif f.startswith(dataset + PART_SEP) and f.endswith(".parquet"):
+            part = f[len(dataset) + 1:-len(".parquet")]
+        else:
+            continue
+        if wanted is None or part in wanted:
+            paths.append(os.path.join(folder, f))
+    return paths
+
+
+def load(run_dir, table, dataset=None, columns=None, filters=None, parts=None):
     """Load a table as a DataFrame: one dataset, a list of them, or all.
 
     filters are pyarrow row filters, e.g. [("qnt", "in", ["DyS", "DySyn"])].
+    parts picks which parts to read (e.g. [None, "det"], None standing for the
+    run's own tables); by default the run and all its parts.
     List columns come back as numpy arrays.
     """
     if table not in SCHEMAS:
         raise KeyError(f"unknown table {table!r}; tables: {sorted(SCHEMAS)}")
     names = datasets(run_dir) if dataset is None else [dataset] if isinstance(dataset, str) else list(dataset)
-    paths = [p for p in (_table_path(run_dir, table, d) for d in names) if os.path.exists(p)]
+    wanted = None if parts is None else set(parts)
+    paths = [p for d in names for p in _dataset_table_paths(run_dir, table, d, wanted)]
     if not paths:
         return SCHEMAS[table].empty_table().to_pandas()
     parts = [pq.read_table(p, columns=columns, filters=filters) for p in paths]
@@ -821,6 +881,7 @@ def main(argv=None):
         p.add_argument("run_dir", help="ovr.py results folder, e.g. results/ovr_results_recommender")
         p.add_argument("--out", help=f"Parquet folder (default: <run_dir>{PARQUET_SUFFIX})")
         p.add_argument("--datasets", nargs="+", help="dataset folders to process (default: all)")
+        p.add_argument("--part", help="store as this part of the run already in --out (see the module docstring)")
     sub.choices["convert"].add_argument("--include-incomplete", action="store_true", help="also convert datasets without a results CSV")
     sub.choices["convert"].add_argument("--no-verify", action="store_true")
     args = parser.parse_args(argv)
@@ -831,14 +892,15 @@ def main(argv=None):
         name = os.path.basename(dataset_dir)
         try:
             if args.command == "convert":
-                m = convert_dataset(dataset_dir, out, verify=not args.no_verify, include_incomplete=args.include_incomplete)
+                m = convert_dataset(dataset_dir, out, verify=not args.no_verify, include_incomplete=args.include_incomplete,
+                                    part=args.part)
                 ratio = m["source_bytes"] / max(m["parquet_bytes"], 1)
                 files = sum(m["source_files"].values())
                 checked = m.get("verification", {}).get("cells_checked")
                 print(f"{name}: {files} files, {m['source_bytes'] / 1e6:.1f} MB -> {len(m['rows'])} tables, "
                       f"{m['parquet_bytes'] / 1e6:.1f} MB ({ratio:.1f}x); verified={m['verified']} ({checked} cells)")
             else:
-                report = verify_dataset(dataset_dir, out)
+                report = verify_dataset(dataset_dir, out, part=args.part)
                 print(f"{name}: ok={report['ok']} ({report['cells_checked']} cells, {report['source_files_checked']} files)")
                 if not report["ok"]:
                     failed.append(name)

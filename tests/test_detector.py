@@ -2,7 +2,6 @@
 import math
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from methods.quadapt import (
@@ -197,18 +196,20 @@ def test_det_family_needs_the_gate_flag(monkeypatch):
     (40, "gamma1", True, False),
     (999, "synthetic", True, True),
 ])
-def test_batch_files_keep_detector_scores_only_where_needed(tmp_path, batch_index, source, drift, kept):
+def test_trace_keeps_detector_scores_only_where_needed(batch_index, source, drift, kept):
+    import json
     import ovr
 
     assert ovr.QUADAPT_DETECTOR_SCORES_BATCHES == 40
-    selection = {"chosen_source": source, "selected_mf": 0.7, "drift": drift,
-                 "selected_p_scores": np.array([0.9, 0.8]), "selected_n_scores": np.array([0.1, 0.2])}
-    ovr.persist_batch_scores(str(tmp_path), batch_index, 1, np.array([0.5]), quadapt_detector=selection)
+    meta = {"chosen_source": source, "selected_mf": 0.7, "drift": drift, "g_meet": None,
+            "selected_p_scores": np.array([0.9, 0.8]), "selected_n_scores": np.array([0.1, 0.2]),
+            **{f"{s}_{k}": 0.0 for s in DETECTOR_SOURCES for k in ("distance", "alpha", "param")}}
+    row = ovr.detector_qnt_trace_row(3, batch_index, [np.array([0.4, 0.6]), 0.01, 0.7, meta], 12.5)
 
-    row = pd.read_csv(tmp_path / f"batch_{batch_index:04d}_1.csv", keep_default_na=False).iloc[0]
-    assert row["detector_source"] == source
-    assert row["detector_param"] == 0.7
-    assert str(row["detector_drift"]) == str(drift)
-    assert (row["detector_p_scores"] != "") == kept
-    assert (row["detector_n_scores"] != "") == kept
-    assert "recommender_source" not in row
+    assert row["model_id"] == 3 and row["gate"] == ovr.QUADAPT_DETECTOR_GATE
+    assert row["gate_statistic"] == 12.5 and row["drift"] is drift
+    assert row["chosen_source"] == source and row["param"] == 0.7 and row["alpha"] == 0.4
+    if kept:
+        assert json.loads(row["p_scores"]) == [0.9, 0.8] and json.loads(row["n_scores"]) == [0.1, 0.2]
+    else:
+        assert row["p_scores"] is None and row["n_scores"] is None

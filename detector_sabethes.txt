@@ -1,7 +1,8 @@
-# Detector experiment (QuaDapt_Detector), sabethes half: only the {base}_det family. IBDD (DRIFT_DETECTORS = ["ibdd"]) flags each test batch;
-# no drift -> base quantifier, drift -> the closer of the gamma1 / synthetic DyS searches feeds QuaDapt.
-# Same datasets and split as recommender_sabethes.txt; base, syn, {base}_ibdd and {base}_rec come from that run (same seeded UPP batches and IBDD flags).
-# Output: results/ovr_results_detector/<dataset>/. One dataset at a time: bash <this file>
+# Detector experiment (QuaDapt_Detector), sabethes half: only the {base}_det family, added as part "det" of the recommender run.
+# IBDD (DRIFT_DETECTORS = ["ibdd"]) flags each test batch: no drift -> base quantifier, drift -> the closer of the gamma1 / synthetic DyS searches feeds QuaDapt.
+# Same datasets as recommender_sabethes.txt. CSVs go to results/ovr_results_recommender_det/<dataset>/ (deleted after a verified conversion); the Parquet goes
+# beside the recommender tables as results/ovr_results_recommender_parquet/<table>/<dataset>+det.parquet, never touching <dataset>.parquet.
+# results_parquet.load() returns both. One dataset at a time: bash <this file>
 mkdir -p logs/detector && python ovr.py -j 12 -dts datasets/ours/Land-use.csv > logs/detector/Land-use.log 2>&1
 mkdir -p logs/detector && python ovr.py -j 12 -dts datasets/ours/Mosquitoes.csv > logs/detector/Mosquitoes.log 2>&1
 mkdir -p logs/detector && python ovr.py -j 12 -dts datasets/ours/PhishingURL.csv > logs/detector/PhishingURL.log 2>&1
