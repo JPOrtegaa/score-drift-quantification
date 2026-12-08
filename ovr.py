@@ -68,7 +68,9 @@ from methods.quadapt import (
     SMMSyn,
     HDySyn,
     QuaDapt_Recommender,
+    QuaDapt_Detector,
     RECOMMENDER_SOURCES,
+    DETECTOR_SOURCES,
 )
 from methods.quantifiers_utils import getTPRandFPRbyThreshold
 from methods.drift_detectors import BatchContext, CDT, DETECTORS, build_detector
@@ -82,7 +84,11 @@ import argparse
 # Runs from before DySyn_DyS scored candidates by the mean distance over bins
 # 4-30 (it took the minimum over 2-30, i.e. the 2-bin value) are not comparable
 # for the DySyn, {base}_syn, {base}_gamma(1) and {base}_rec variants.
-RESULTS_ROOT = os.path.join("results", "ovr_results_recommender")
+# The detector run (QuaDapt_Detector, the {base}_det family only) writes to its
+# own folder; base, syn, {base}_ibdd and {base}_rec come from the recommender
+# run (results/ovr_results_recommender), whose UPP batches and IBDD flags are
+# the same (both seeded).
+RESULTS_ROOT = os.path.join("results", "ovr_results_detector")
 
 # Toggle persistence of score distributions: training distributions, per-batch
 # test scores (with the true label of every score), and the DySyn selected
@@ -102,7 +108,8 @@ SAVE_DETECTOR_TRACE = True
 # compared it (<dataset>/ibdd/batch_XXXX.npz, with the batch labels in image
 # column order, the MSD and the drift flag). One compressed features x
 # batch_size array per batch, so this is the heaviest output of a run.
-SAVE_IBDD_IMAGES = True
+# Off in the detector run: the recommender run already saved the same images.
+SAVE_IBDD_IMAGES = False
 
 # Drift detectors that gate QuaDapt (see methods/drift_detectors). For every
 # name listed, the {base}_{name} quantifiers (base in GATED_BASES) are added to
@@ -128,6 +135,11 @@ DETECTOR_PARAMS = {
 # Base quantifiers that get a detector-gated variant {base}_{detector}.
 GATED_BASES = ["DyS", "ACC", "PACC", "X", "MAX", "T50", "MS", "MS2", "SMM", "HDy"]
 
+# Toggle the {base}_{detector} families. When False the detectors in
+# DRIFT_DETECTORS are still fitted and traced (QuaDapt_Detector reads their
+# flags), but their gated quantifiers are not added to the binary list.
+RUN_GATED_VARIANTS = False
+
 # Toggle the CDT threshold source. When True, reuse the pre-computed CDT
 # thresholds from an existing <RESULTS_ROOT>/<dataset>/distances.csv instead of
 # training a new CDT per binary classifier (no distances file is rewritten).
@@ -143,12 +155,14 @@ USE_PRECOMPUTED_CDT_DISTANCES = False
 # multiclass classifier with its own 10-fold cross-validation, no per-batch
 # multiclass prediction. Only the binary and synthetic quantifiers are evaluated,
 # and the results CSV simply has no GAC/GPAC/EMQ/KDEy*/FM/HDx/PWK/CC2 rows.
-RUN_MULTICLASS = True
+RUN_MULTICLASS = False
 
 # Toggle the base and synthetic binary quantifiers (CC through HDy_syn in
 # process_single_dataset). When False the binary list holds only the
 # detector-gated and RESHAPE_VARIANTS families, so a run exercises just those.
-RUN_BASE_QUANTIFIERS = True
+# The {base}_det quantifiers still compute their base quantifier on demand on
+# batches without drift.
+RUN_BASE_QUANTIFIERS = False
 
 # Multiclass quantifiers evaluated when RUN_MULTICLASS is True. PWK and HDx are
 # only fitted when listed here. Full list: CC2, PWK, HDx, GAC, GPAC, FM, EMQ,
@@ -173,10 +187,8 @@ SYN_MEASURE = "topsoe"
 #              and stopping where the class means meet (scores_source
 #              "mixing_gamma"), so the classes are mixed but never swapped.
 # e.g. add "gammamin": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "min"}
-RESHAPE_VARIANTS = {
-    "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
-    "gamma1": {"scores_source": "mixing_gamma", "n_grid": 40},
-}
+# The detector run adds none: QuaDapt_Detector runs its own gamma1 search.
+RESHAPE_VARIANTS = {}
 
 # QuaDapt_Recommender (methods/quadapt.py): on every batch, run the DyS search
 # over the model's training scores, the gamma1 reshapes of them and the MoSS
@@ -187,7 +199,7 @@ RESHAPE_VARIANTS = {
 # {base}_syn quantifiers (which redraw) are left untouched. RECOMMENDER_PARAMS
 # go to QuaDapt_Recommender; a RESHAPE_VARIANTS entry with the same
 # mixing_gamma settings shares its gamma1 search with the recommender.
-RUN_RECOMMENDER = True
+RUN_RECOMMENDER = False
 RECOMMENDER_SUFFIX = "rec"
 RECOMMENDER_PARAMS = {"n_grid": 40}
 
@@ -209,6 +221,33 @@ SAVE_RECOMMENDER_TRACE = True
 # recommender_param, and the scores only when the source is synthetic (the
 # MoSS sample, ~10 KB, which cannot be regenerated). None keeps every batch.
 RECOMMENDER_SCORES_BATCHES = 40
+
+# QuaDapt_Detector (methods/quadapt.py): the drift detector named in
+# QUADAPT_DETECTOR_GATE (it must be in DRIFT_DETECTORS) decides on every batch
+# whether QuaDapt runs at all. No drift: {base}_{QUADAPT_DETECTOR_SUFFIX}
+# returns the base quantifier (the training scores), like {base}_ibdd. Drift:
+# the gamma1 and synthetic DyS searches run, the one closest to the test scores
+# wins, and its scores feed the {base}Syn quantifiers (HDy runs on them
+# directly), like {base}_rec without "training" as a candidate. So {base}_det
+# and {base}_ibdd differ only on drift batches. The gamma1 search is shared
+# with a matching RESHAPE_VARIANTS entry and the recommender, the synthetic one
+# with the recommender. QUADAPT_DETECTOR_PARAMS go to QuaDapt_Detector.
+RUN_QUADAPT_DETECTOR = True
+QUADAPT_DETECTOR_SUFFIX = "det"
+QUADAPT_DETECTOR_GATE = "ibdd"
+QUADAPT_DETECTOR_PARAMS = {"n_grid": 40}
+
+# Toggle the per-batch QuaDapt_Detector trace: <RESULTS_ROOT>/<dataset>/
+# detector_qnt_trace.csv, one row per (batch, model) with the gate's statistic
+# and drift flag, the source chosen (training without drift; gamma1 or
+# synthetic with drift, or training when gamma1 wins at gamma = 1), its
+# parameter, DyS estimate and distance, and those of every source (gamma1 and
+# synthetic are empty without drift). The chosen scores go to the detector_*
+# columns of the test_scores/ batch files, kept for the first
+# QUADAPT_DETECTOR_SCORES_BATCHES batches and for synthetic picks, as for the
+# recommender (see RECOMMENDER_SCORES_BATCHES).
+SAVE_QUADAPT_DETECTOR_TRACE = True
+QUADAPT_DETECTOR_SCORES_BATCHES = 40
 
 # Toggle the per-batch reshape trace: <RESULTS_ROOT>/<dataset>/reshape_trace.csv,
 # one row per (batch, model, variant) with the selected gamma, the DyS estimate
@@ -287,7 +326,20 @@ def persist_training_distributions(dataset_dir, classifiers, validation_scores):
 # recommender is the QuaDapt_Recommender result of this batch (binary models
 # with RUN_RECOMMENDER only): its chosen source and the exact scores it chose
 # (left empty past RECOMMENDER_SCORES_BATCHES unless the source is synthetic).
-def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_scores, selected_p_scores=None, selected_n_scores=None, incoming_test_labels=None, recommender=None):
+# quadapt_detector is the QuaDapt_Detector metadata (RUN_QUADAPT_DETECTOR), kept
+# the same way in the detector_* columns, plus its drift flag.
+def selector_columns(prefix, selection, batch_index, keep_batches):
+    keep_scores = (keep_batches is None
+                   or batch_index < keep_batches
+                   or selection["chosen_source"] == "synthetic")
+    return {
+        f"{prefix}_source": selection["chosen_source"],
+        f"{prefix}_param": selection["selected_mf"],
+        f"{prefix}_p_scores": serialize_scores(selection["selected_p_scores"]) if keep_scores else None,
+        f"{prefix}_n_scores": serialize_scores(selection["selected_n_scores"]) if keep_scores else None,
+    }
+
+def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_scores, selected_p_scores=None, selected_n_scores=None, incoming_test_labels=None, recommender=None, quadapt_detector=None):
     if not SAVE_DISTRIBUTIONS:
         return
     file_name = f"batch_{batch_index:04d}_{sanitize_model_name(model_id)}.csv"
@@ -301,13 +353,10 @@ def persist_batch_scores(test_scores_dir, batch_index, model_id, incoming_test_s
         "selected_n_scores": serialize_scores(selected_n_scores),
     }
     if recommender is not None:
-        row["recommender_source"] = recommender["chosen_source"]
-        row["recommender_param"] = recommender["selected_mf"]
-        keep_scores = (RECOMMENDER_SCORES_BATCHES is None
-                       or batch_index < RECOMMENDER_SCORES_BATCHES
-                       or recommender["chosen_source"] == "synthetic")
-        row["recommender_p_scores"] = serialize_scores(recommender["selected_p_scores"]) if keep_scores else None
-        row["recommender_n_scores"] = serialize_scores(recommender["selected_n_scores"]) if keep_scores else None
+        row.update(selector_columns("recommender", recommender, batch_index, RECOMMENDER_SCORES_BATCHES))
+    if quadapt_detector is not None:
+        row["detector_drift"] = quadapt_detector["drift"]
+        row.update(selector_columns("detector", quadapt_detector, batch_index, QUADAPT_DETECTOR_SCORES_BATCHES))
     pd.DataFrame([row]).to_csv(file_path, index=False)
 
 # Run each detector on one batch and keep what it computed: the drift flags
@@ -347,18 +396,22 @@ def persist_ibdd_batch_image(dataset_dir, batch_index, detector, ctx, labels, st
         drift=drift,
     )
 
-def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache=None, recommender_cache=None):
+def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache=None, recommender_cache=None,
+                       detector_drift=None, detector_cache=None):
     """Returns a dictionary mapping quantifier names to their callable functions.
 
     reshape_cache collects the DySyn search of every RESHAPE_VARIANTS entry run
     on this batch ({suffix: DySyn result with metadata}), so the whole
     {base}_{suffix} family shares one search and the caller can trace it.
-    recommender_cache does the same for QuaDapt_Recommender ({"result": ...}).
+    recommender_cache does the same for QuaDapt_Recommender ({"result": ...}),
+    and detector_cache for QuaDapt_Detector, gated by detector_drift (the
+    QUADAPT_DETECTOR_GATE flag of this batch; None if that detector did not run).
     """
     measure = SYN_MEASURE
     MF_dysyn = np.arange(0.1, 1.0, 0.2)
     reshape_cache = {} if reshape_cache is None else reshape_cache
     recommender_cache = {} if recommender_cache is None else recommender_cache
+    detector_cache = {} if detector_cache is None else detector_cache
 
     def reshaped_dysyn(suffix):
         if suffix not in reshape_cache:
@@ -383,14 +436,51 @@ def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cac
     gamma1_kwargs = {"scores_source": "mixing_gamma", "n_grid": RECOMMENDER_PARAMS.get("n_grid", 40)}
     gamma1_suffix = next((s for s, kw in RESHAPE_VARIANTS.items() if kw == gamma1_kwargs), None)
 
+    # The gamma1 and synthetic searches the recommender and the detector share.
+    # gamma1 is the RESHAPE_VARIANTS one when there is a match (it is then also
+    # traced), otherwise searched here; synthetic is searched once per batch.
+    shared_searches = {}
+
+    def gamma1_search(n_grid):
+        kwargs = {"scores_source": "mixing_gamma", "n_grid": n_grid}
+        suffix = next((s for s, kw in RESHAPE_VARIANTS.items() if kw == kwargs), None)
+        if suffix is not None:
+            return reshaped_dysyn(suffix)
+        key = ("gamma1", n_grid)
+        if key not in shared_searches:
+            shared_searches[key] = DySyn(test_scores, measure, MF_dysyn, return_metadata=True,
+                                         p_score=pos_scores, n_score=neg_scores, **kwargs)
+        return shared_searches[key]
+
+    def synthetic_search():
+        if "synthetic" not in shared_searches:
+            shared_searches["synthetic"] = DySyn(test_scores, measure, MF_dysyn, return_metadata=True,
+                                                 scores_source="synthetic")
+        return shared_searches["synthetic"]
+
     def recommender():
         if "result" not in recommender_cache:
             recommender_cache["result"] = QuaDapt_Recommender(
                 test_scores, pos_scores, neg_scores, measure=measure, MF=MF_dysyn,
                 gamma1_result=reshaped_dysyn(gamma1_suffix) if gamma1_suffix else None,
+                synthetic_result=synthetic_search() if RUN_QUADAPT_DETECTOR else None,
                 **RECOMMENDER_PARAMS,
             )
         return recommender_cache["result"]
+
+    def quadapt_detector():
+        if "result" not in detector_cache:
+            if detector_drift is None:
+                raise ValueError(f"{QUADAPT_DETECTOR_GATE} drift flag unavailable for the "
+                                 f"{{base}}_{QUADAPT_DETECTOR_SUFFIX} quantifiers")
+            n_grid = QUADAPT_DETECTOR_PARAMS.get("n_grid", 40)
+            searched = {"gamma1_result": gamma1_search(n_grid), "synthetic_result": synthetic_search()} \
+                if detector_drift else {}
+            detector_cache["result"] = QuaDapt_Detector(
+                test_scores, pos_scores, neg_scores, detector_drift, measure=measure, MF=MF_dysyn,
+                **searched, **QUADAPT_DETECTOR_PARAMS,
+            )
+        return detector_cache["result"]
 
     if RUN_RECOMMENDER:
         rec = RECOMMENDER_SUFFIX
@@ -402,7 +492,7 @@ def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cac
                 test_scores, measure=measure, MF_dysyn=MF_dysyn, dysyn_result=recommender(),
                 scores_source="recommender")
 
-    return reshaped_map | {
+    base_map = {
         "CC": lambda: CC(test_scores, thr=0.5),
         "PCC": lambda: PCC(test_scores),
         "ACC": lambda: ACC(test_scores, tpr_fpr, thr=0.5),
@@ -426,6 +516,26 @@ def get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cac
         "SMM_syn": lambda: SMMSyn(test_scores, measure=measure, MF_dysyn=np.arange(0.1, 1.0, 0.2)),
         "HDy_syn": lambda: HDySyn(test_scores, MF=np.arange(0.1, 1.0, 0.2))[0],
     }
+
+    # {base}_det: the base quantifier without drift, QuaDapt on the scores
+    # QuaDapt_Detector chose with drift. The detector result is always taken,
+    # so every batch gets a trace row.
+    def detector_gated(base):
+        result = quadapt_detector()
+        if not result[3]["drift"]:
+            return base_map[base]()
+        if base == "DyS":
+            return result[0]
+        if base == "HDy":
+            return HDy(result[3]["selected_p_scores"], result[3]["selected_n_scores"], test_scores)[0]
+        return syn_family[base](test_scores, measure=measure, MF_dysyn=MF_dysyn, dysyn_result=result,
+                                scores_source="detector")
+
+    if RUN_QUADAPT_DETECTOR:
+        for base in GATED_BASES:
+            reshaped_map[f"{base}_{QUADAPT_DETECTOR_SUFFIX}"] = lambda b=base: detector_gated(b)
+
+    return reshaped_map | base_map
 
 
 def get_multiclass_quantifier_map(y_train, X_test, priors, posteriors, qnt_models, classifier):
@@ -670,7 +780,7 @@ def train_one_vs_rest_classifiers(trains, dataset_dir=None):
 
     return classifiers
 
-def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_models=None, y_validation=None, batch_index=None, model_id=None, dataset_flags=None):
+def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_models=None, y_validation=None, batch_index=None, model_id=None, dataset_flags=None, dataset_statistics=None):
     # The binary quantifiers return [positive_prevalence, 1 - positive]; index 0
     # (the positive prevalence) is always stored, so the value is the prevalence
     # of the class the classifier treats as positive -- the same class whose true
@@ -686,25 +796,30 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
         X_test = batch.drop(columns=['class'])
         test_scores = clf.predict_proba(X_test)[:, 1]
 
-        # Get quantifier map with all necessary parameters
-        reshape_cache = {}
-        recommender_cache = {}
-        quantifier_map = get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache, recommender_cache)
-
-        results = {}
-        selected_p_scores = None
-        selected_n_scores = None
-
         # Drift detectors (binary only): one flag per detector for this batch,
         # reused by every gated quantifier. The dataset-level flags (IBDD) come
         # in already computed, once per batch for all classes; the per-class
         # detectors (CDT) read this model's scores from the context.
         drift_flags = dict(dataset_flags or {})
+        drift_statistics = dict(dataset_statistics or {})
         detector_trace = []
         if detectors:
             ctx = BatchContext(X=X_test, test_scores=test_scores, pos_scores=pos_scores, neg_scores=neg_scores)
             model_flags, detector_trace = evaluate_detectors(detectors, ctx, model_id)
             drift_flags.update(model_flags)
+            drift_statistics.update({row["detector"]: row["statistic"] for row in detector_trace})
+
+        # Get quantifier map with all necessary parameters
+        reshape_cache = {}
+        recommender_cache = {}
+        detector_cache = {}
+        quantifier_map = get_quantifier_map(test_scores, tpr_fpr, pos_scores, neg_scores, reshape_cache, recommender_cache,
+                                            detector_drift=drift_flags.get(QUADAPT_DETECTOR_GATE),
+                                            detector_cache=detector_cache)
+
+        results = {}
+        selected_p_scores = None
+        selected_n_scores = None
 
         for q in quantifiers:
             # Detector-gated variant ({base}_{detector}): drift -> synthetic
@@ -771,6 +886,26 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
                 "g_meet": recommender["g_meet"],
             })
 
+        # One row with the drift flag and the source QuaDapt_Detector chose, if
+        # any {base}_det quantifier ran on this batch.
+        quadapt_detector = detector_cache["result"][3] if "result" in detector_cache else None
+        detector_qnt_trace = []
+        if quadapt_detector is not None:
+            det_result = detector_cache["result"]
+            detector_qnt_trace.append({
+                "model_id": model_id,
+                "gate": QUADAPT_DETECTOR_GATE,
+                "gate_statistic": drift_statistics.get(QUADAPT_DETECTOR_GATE),
+                "drift": quadapt_detector["drift"],
+                "chosen_source": quadapt_detector["chosen_source"],
+                "param": det_result[2],
+                "alpha": det_result[0][0],
+                "distance": det_result[1],
+                **{f"{name}_{key}": quadapt_detector[f"{name}_{key}"]
+                   for name in DETECTOR_SOURCES for key in ("distance", "alpha", "param")},
+                "g_meet": quadapt_detector["g_meet"],
+            })
+
         metadata = {
             "batch_index": batch_index,
             "model_id": model_id,
@@ -782,6 +917,8 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "reshape_trace": reshape_trace,
             "recommender": recommender,
             "recommender_trace": recommender_trace,
+            "quadapt_detector": quadapt_detector,
+            "detector_qnt_trace": detector_qnt_trace,
         }
 
     else: # Multiclass
@@ -810,6 +947,8 @@ def test_classifier(batch, classifier, quantifiers, validation_scores=None, qnt_
             "reshape_trace": [],
             "recommender": None,
             "recommender_trace": [],
+            "quadapt_detector": None,
+            "detector_qnt_trace": [],
         }
 
     return results, metadata
@@ -873,16 +1012,18 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
 
     Returns the per-quantifier results of the batch, the detector trace rows
     (one per detector and model, see evaluate_detectors), the reshape trace
-    rows (one per model and RESHAPE_VARIANTS entry) and the recommender trace
-    rows (one per model), all tagged with batch_index.
+    rows (one per model and RESHAPE_VARIANTS entry), the recommender trace
+    rows and the QuaDapt_Detector trace rows (one per model each), all tagged
+    with batch_index.
     """
     # Dataset-level drift detectors (IBDD) only see the batch features, which
     # every one-vs-rest model shares, so each flag is computed once here.
-    dataset_flags, trace_rows = {}, []
+    dataset_flags, dataset_statistics, trace_rows = {}, {}, []
     if dataset_detectors:
         batch_df = test_df.iloc[idx]
         ctx = BatchContext(X=batch_df.drop(columns=['class']))
         dataset_flags, trace_rows = evaluate_detectors(dataset_detectors, ctx, "all")
+        dataset_statistics = {row["detector"]: row["statistic"] for row in trace_rows}
         if "ibdd" in dataset_detectors:
             ibdd_row = next(row for row in trace_rows if row["detector"] == "ibdd")
             persist_ibdd_batch_image(dataset_dir, batch_index, dataset_detectors["ibdd"], ctx,
@@ -891,6 +1032,7 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
     batch_result = {}
     reshape_rows = []
     recommender_rows = []
+    detector_qnt_rows = []
     for cls in tests:
         binary_test = tests[cls]
         binary_classifier = classifiers[cls]
@@ -902,10 +1044,12 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
             batch_index=batch_index,
             model_id=cls,
             dataset_flags=dataset_flags,
+            dataset_statistics=dataset_statistics,
         ) # put binary quantifiers only.
         trace_rows.extend(score_metadata["detector_trace"])
         reshape_rows.extend(score_metadata["reshape_trace"])
         recommender_rows.extend(score_metadata["recommender_trace"])
+        detector_qnt_rows.extend(score_metadata["detector_qnt_trace"])
         persist_batch_scores(
             test_scores_dir,
             batch_index,
@@ -915,6 +1059,7 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
             score_metadata["selected_n_scores"],
             incoming_test_labels=score_metadata["incoming_test_labels"],
             recommender=score_metadata["recommender"],
+            quadapt_detector=score_metadata["quadapt_detector"],
         )
     
     # Also get multiclass quantifiers (skipped entirely when RUN_MULTICLASS is
@@ -947,8 +1092,9 @@ def process_single_batch(batch_index, idx, y_validation, tests, test_df, classif
     trace_rows = [{"batch_index": batch_index, **row} for row in trace_rows]
     reshape_rows = [{"batch_index": batch_index, **row} for row in reshape_rows]
     recommender_rows = [{"batch_index": batch_index, **row} for row in recommender_rows]
+    detector_qnt_rows = [{"batch_index": batch_index, **row} for row in detector_qnt_rows]
 
-    return result, trace_rows, reshape_rows, recommender_rows
+    return result, trace_rows, reshape_rows, recommender_rows, detector_qnt_rows
 
 
 def test_one_vs_rest_classifiers(y_validation, tests, test_df, classifiers, quantifiers, classifier, validation_scores, qnt_models, test_scores_dir, classes, batch_indices=None, n_jobs=-1, dataset_detectors=None, dataset_dir=None):
@@ -969,7 +1115,7 @@ def test_one_vs_rest_classifiers(y_validation, tests, test_df, classifiers, quan
         Dataset output folder; the IBDD batch images go to <dataset_dir>/ibdd/.
 
     Returns one (results, detector trace rows, reshape trace rows, recommender
-    trace rows) tuple per batch, in batch order.
+    trace rows, QuaDapt_Detector trace rows) tuple per batch, in batch order.
     """
     if batch_indices is None:
         upp = UPP(batch_size=UPP_BATCH_SIZE, n_prevalences=100, repeats=10, random_state=42)
@@ -1217,8 +1363,11 @@ def process_single_dataset(dataset_path):
 
     # The detector-gated variants only exist for the detectors that are on (and,
     # for the dataset-level ones, that could be fitted on this dataset).
-    for detector_name in DRIFT_DETECTORS:
-        if not DETECTORS[detector_name].per_class and detector_name not in dataset_detectors:
+    def detector_available(detector_name):
+        return DETECTORS[detector_name].per_class or detector_name in dataset_detectors
+
+    for detector_name in DRIFT_DETECTORS if RUN_GATED_VARIANTS else []:
+        if not detector_available(detector_name):
             continue
         quantifiers["binary"] += [f"{base}_{detector_name}" for base in GATED_BASES]
 
@@ -1233,6 +1382,19 @@ def process_single_dataset(dataset_path):
         if RECOMMENDER_SUFFIX in DETECTORS or RECOMMENDER_SUFFIX in RESHAPE_VARIANTS:
             raise ValueError(f"RECOMMENDER_SUFFIX {RECOMMENDER_SUFFIX!r} clashes with a detector or reshape variant")
         quantifiers["binary"] += [f"{base}_{RECOMMENDER_SUFFIX}" for base in GATED_BASES]
+
+    # QuaDapt_Detector family: on every batch, gated by QUADAPT_DETECTOR_GATE.
+    # Left out (with a warning) when that detector could not be fitted here.
+    if RUN_QUADAPT_DETECTOR:
+        det = QUADAPT_DETECTOR_SUFFIX
+        if det in DETECTORS or det in RESHAPE_VARIANTS or (RUN_RECOMMENDER and det == RECOMMENDER_SUFFIX):
+            raise ValueError(f"QUADAPT_DETECTOR_SUFFIX {det!r} clashes with a detector, reshape variant or the recommender")
+        if QUADAPT_DETECTOR_GATE not in DRIFT_DETECTORS:
+            raise ValueError(f"QUADAPT_DETECTOR_GATE {QUADAPT_DETECTOR_GATE!r} is not in DRIFT_DETECTORS {DRIFT_DETECTORS}")
+        if detector_available(QUADAPT_DETECTOR_GATE):
+            quantifiers["binary"] += [f"{base}_{det}" for base in GATED_BASES]
+        else:
+            print(f"WARNING: {QUADAPT_DETECTOR_GATE} unavailable, skipping the {{base}}_{det} quantifiers")
 
     # PWK and HDx are only ever called through the multiclass map, so fitting
     # them (HDx in particular is expensive on wide datasets) is skipped too.
@@ -1258,7 +1420,7 @@ def process_single_dataset(dataset_path):
 
     # Flatten results into rows for CSV
     rows = []
-    for batch_result, _, _, _ in results:
+    for batch_result, *_ in results:
         for quantifier, data in batch_result.items():
             row = {
                 'qnt': quantifier,
@@ -1298,7 +1460,7 @@ def process_single_dataset(dataset_path):
     # Per-batch drift detector trace: what every detector measured on every
     # batch and whether it flagged drift (the decision behind the gated
     # quantifiers).
-    trace_rows = [row for _, batch_trace, _, _ in results for row in batch_trace]
+    trace_rows = [row for batch in results for row in batch[1]]
     if SAVE_DETECTOR_TRACE and trace_rows:
         trace_df = pd.DataFrame(trace_rows)
         if test_bags is not None:
@@ -1309,7 +1471,7 @@ def process_single_dataset(dataset_path):
 
     # Per-batch reshape trace: the gamma each reshaped variant selected, with
     # its DyS estimate and distance, plus the model's full-mixing gammas.
-    reshape_rows = [row for _, _, batch_reshape, _ in results for row in batch_reshape]
+    reshape_rows = [row for batch in results for row in batch[2]]
     if SAVE_RESHAPE_TRACE and reshape_rows:
         reshape_df = pd.DataFrame(reshape_rows)
         if test_bags is not None:
@@ -1320,7 +1482,7 @@ def process_single_dataset(dataset_path):
 
     # Per-batch recommender trace: which reference source QuaDapt_Recommender
     # chose for each (batch, model), and the distance of every source it compared.
-    recommender_rows = [row for _, _, _, batch_rec in results for row in batch_rec]
+    recommender_rows = [row for batch in results for row in batch[3]]
     if SAVE_RECOMMENDER_TRACE and recommender_rows:
         recommender_df = pd.DataFrame(recommender_rows)
         if test_bags is not None:
@@ -1328,6 +1490,17 @@ def process_single_dataset(dataset_path):
         recommender_path = os.path.join(dataset_dir, "recommender_trace.csv")
         recommender_df.to_csv(recommender_path, index=False)
         print(f"Recommender trace saved to: {recommender_path}")
+
+    # Per-batch QuaDapt_Detector trace: the gate's flag for each (batch, model)
+    # and, on drift, which of gamma1/synthetic was closest to the test scores.
+    detector_qnt_rows = [row for batch in results for row in batch[4]]
+    if SAVE_QUADAPT_DETECTOR_TRACE and detector_qnt_rows:
+        detector_qnt_df = pd.DataFrame(detector_qnt_rows)
+        if test_bags is not None:
+            detector_qnt_df.insert(1, 't', [test_bags[i] for i in detector_qnt_df['batch_index']])
+        detector_qnt_path = os.path.join(dataset_dir, "detector_qnt_trace.csv")
+        detector_qnt_df.to_csv(detector_qnt_path, index=False)
+        print(f"QuaDapt_Detector trace saved to: {detector_qnt_path}")
 
     if WRITE_PARQUET:
         persist_parquet(dataset_dir)
@@ -1343,6 +1516,7 @@ def run_config():
         "drift_detectors": DRIFT_DETECTORS,
         "detector_params": DETECTOR_PARAMS,
         "gated_bases": GATED_BASES,
+        "run_gated_variants": RUN_GATED_VARIANTS,
         "use_precomputed_cdt_distances": USE_PRECOMPUTED_CDT_DISTANCES,
         "run_multiclass": RUN_MULTICLASS,
         "multiclass_quantifiers": MULTICLASS_QUANTIFIERS,
@@ -1353,6 +1527,11 @@ def run_config():
         "recommender_suffix": RECOMMENDER_SUFFIX,
         "recommender_params": RECOMMENDER_PARAMS,
         "recommender_scores_batches": RECOMMENDER_SCORES_BATCHES,
+        "run_quadapt_detector": RUN_QUADAPT_DETECTOR,
+        "quadapt_detector_suffix": QUADAPT_DETECTOR_SUFFIX,
+        "quadapt_detector_gate": QUADAPT_DETECTOR_GATE,
+        "quadapt_detector_params": QUADAPT_DETECTOR_PARAMS,
+        "quadapt_detector_scores_batches": QUADAPT_DETECTOR_SCORES_BATCHES,
         "synthetic_train_last_bag": SYNTHETIC_TRAIN_LAST_BAG,
         "save_distributions": SAVE_DISTRIBUTIONS,
         "save_ibdd_images": SAVE_IBDD_IMAGES,

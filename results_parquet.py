@@ -13,6 +13,7 @@ written on its own and runs from different hosts merge by copying folders):
         detector_trace/<dataset>.parquet        detector_trace.csv
         reshape_trace/<dataset>.parquet         reshape_trace.csv
         recommender_trace/<dataset>.parquet     recommender_trace.csv
+        detector_qnt_trace/<dataset>.parquet    detector_qnt_trace.csv (QuaDapt_Detector)
         detector_reference/<dataset>.parquet    distances.csv (CDT) + distances_<name>.csv (IBDD, ...)
         training_binary/<dataset>.parquet       <class>/training_distributions.csv
         training_multiclass/<dataset>.parquet   multiclass/training_distributions.csv
@@ -26,7 +27,7 @@ written on its own and runs from different hosts merge by copying folders):
 Every table has a fixed schema (SCHEMAS) with a leading `dataset` column, so
 the files of all datasets and runs read back together. Columns a source file
 does not have (`t` outside the synthetic datasets, `g_meet` in older runs, the
-recommender columns outside the recommender run) are null. A source column
+recommender/detector columns outside their runs) are null. A source column
 that is not in the schema stops the conversion instead of being dropped: add it
 to SCHEMAS.
 
@@ -94,6 +95,13 @@ SCHEMAS = {
         ("gamma1_distance", F64), ("gamma1_alpha", F64), ("gamma1_param", F64),
         ("synthetic_distance", F64), ("synthetic_alpha", F64), ("synthetic_param", F64),
         ("g_meet", F64)),
+    "detector_qnt_trace": _schema(
+        *_TRACE_KEY, ("model_id", STR), ("gate", STR), ("gate_statistic", F64), ("drift", BOOL),
+        ("chosen_source", STR), ("param", F64), ("alpha", F64), ("distance", F64),
+        ("training_distance", F64), ("training_alpha", F64), ("training_param", F64),
+        ("gamma1_distance", F64), ("gamma1_alpha", F64), ("gamma1_param", F64),
+        ("synthetic_distance", F64), ("synthetic_alpha", F64), ("synthetic_param", F64),
+        ("g_meet", F64)),
     # One row per fitted detector: CDT has one per one-vs-rest model (from
     # distances.csv), the dataset-level detectors one with model_id "all" (from
     # distances_<name>.csv). A legacy distances.csv with a single `thr` column
@@ -108,7 +116,9 @@ SCHEMAS = {
         ("incoming_test_scores", L_F64), ("incoming_test_labels", L_I64),
         ("selected_p_scores", L_F64), ("selected_n_scores", L_F64),
         ("recommender_source", STR), ("recommender_param", F64),
-        ("recommender_p_scores", L_F64), ("recommender_n_scores", L_F64)),
+        ("recommender_p_scores", L_F64), ("recommender_n_scores", L_F64),
+        ("detector_drift", BOOL), ("detector_source", STR), ("detector_param", F64),
+        ("detector_p_scores", L_F64), ("detector_n_scores", L_F64)),
     "test_scores_multiclass": _schema(
         ("batch_index", I64), ("model_id", STR),
         ("incoming_test_scores", L2_F64), ("incoming_test_labels", L_STR),
@@ -166,7 +176,8 @@ def classify_dataset_files(dataset_dir):
             if len(parts) == 1:
                 if name == f"{dataset}_results.csv":
                     table = "results"
-                elif name in ("detector_trace.csv", "reshape_trace.csv", "recommender_trace.csv"):
+                elif name in ("detector_trace.csv", "reshape_trace.csv", "recommender_trace.csv",
+                              "detector_qnt_trace.csv"):
                     table = name[:-4]
                 elif _DISTANCES_RE.match(name):
                     table = "detector_reference"
@@ -447,7 +458,7 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
                     headers[rel] = header
                     for row in rows:
                         row["detector"] = detector
-                elif table in ("detector_trace", "reshape_trace", "recommender_trace"):
+                elif table in ("detector_trace", "reshape_trace", "recommender_trace", "detector_qnt_trace"):
                     headers[rel] = header
                 else:
                     same_header(table, header, path)

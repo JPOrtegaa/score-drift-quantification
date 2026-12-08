@@ -1,0 +1,36 @@
+# Detector experiment (QuaDapt_Detector), aedes half: only the {base}_det family. IBDD (DRIFT_DETECTORS = ["ibdd"]) flags each test batch;
+# no drift -> base quantifier, drift -> the closer of the gamma1 / synthetic DyS searches feeds QuaDapt.
+# Same datasets and split as recommender_aedes.txt; base, syn, {base}_ibdd and {base}_rec come from that run (same seeded UPP batches and IBDD flags).
+# Output: results/ovr_results_detector/<dataset>/. One dataset at a time: bash <this file>
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/ours/Walking.csv > logs/detector/Walking.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/ours/Dermatology.csv > logs/detector/Dermatology.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/ours/Covertype.csv > logs/detector/Covertype.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/ours/HAR.csv > logs/detector/HAR.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/ours/Avila.csv > logs/detector/Avila.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/ours/Mfeat.csv > logs/detector/Mfeat.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/ours/Mfeat_icdm21.csv > logs/detector/Mfeat_icdm21.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/openml/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/detector/dataset_44479_amazon-commerce-reviews_seed_1_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/openml/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/detector/dataset_44480_amazon-commerce-reviews_seed_2_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/openml/dataset_313_spectrometer.csv > logs/detector/dataset_313_spectrometer.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/quapy_data/academic-success.csv > logs/detector/academic-success.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/kaggle/fashion-mnist.csv > logs/detector/fashion-mnist.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/quapy_data/letter.csv > logs/detector/letter.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/kaggle/music_genre.csv > logs/detector/music_genre.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/kaggle/healthcare.csv > logs/detector/healthcare.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/openml/fabert.csv > logs/detector/fabert.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/kaggle/zoo.csv > logs/detector/zoo.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/kaggle/Student_performance_data.csv > logs/detector/Student_performance_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/openml/microaggregation2.csv > logs/detector/microaggregation2.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/uci/wine.csv > logs/detector/wine.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/quapy_data/dry-bean.csv > logs/detector/dry-bean.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/kaggle/star_classification.csv > logs/detector/star_classification.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/contraceptive_data.csv > logs/detector/contraceptive_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/fifa19_data.csv > logs/detector/fifa19_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/turk_student_eval_data.csv > logs/detector/turk_student_eval_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/bike_sharing_data.csv > logs/detector/bike_sharing_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/concrete_data.csv > logs/detector/concrete_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/energy_data.csv > logs/detector/energy_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/superconductor_data.csv > logs/detector/superconductor_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/schumacher/theorem_data.csv > logs/detector/theorem_data.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/synthetic/global_covariate_shift2.csv > logs/detector/global_covariate_shift2.log 2>&1
+mkdir -p logs/detector && python ovr.py -j 16 -dts datasets/synthetic/label_shift_5,5.csv > logs/detector/label_shift_5,5.log 2>&1
