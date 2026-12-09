@@ -1633,7 +1633,10 @@ def persist_parquet(dataset_dir):
     except results_parquet.ConversionError as e:
         print(f"WARNING: Parquet conversion failed, CSV/NPZ files kept: {e}")
         return
-    print(f"Parquet saved to: {out_dir} ({manifest['parquet_bytes'] / 1e6:.1f} MB, verified)")
+    if manifest["empty"]:
+        print(f"No result rows to convert (every quantifier skipped); empty manifest saved to: {out_dir}")
+    else:
+        print(f"Parquet saved to: {out_dir} ({manifest['parquet_bytes'] / 1e6:.1f} MB, verified)")
     if DELETE_SOURCES_AFTER_PARQUET:
         results_parquet.remove_sources(dataset_dir, manifest)
         print(f"Removed the CSV/NPZ files of {dataset_dir}")

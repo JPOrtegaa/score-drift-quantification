@@ -27,6 +27,10 @@ written on its own and runs from different hosts merge by copying folders):
 Every table has a fixed schema (SCHEMAS) with a leading `dataset` column, so
 the files of all datasets and runs read back together.
 
+A source CSV with no data rows gives no table; the manifest lists it under
+`empty_sources`, and sets `empty` when the dataset has no table at all (ovr.py
+ran no quantifier on it, e.g. the detector run on datasets too small for IBDD).
+
 Parts: a later run that only adds quantifiers to an existing run (e.g. the
 detector run, {base}_det, on top of the recommender run) is converted with
 part="det" into the same Parquet folder. Its files are <table>/<dataset>+det.parquet
@@ -222,6 +226,17 @@ def _read_csv(path):
         if len(row) != len(header):
             raise ConversionError(f"{path}: row {i + 1} has {len(row)} cells, header has {len(header)}")
     return header, body
+
+
+def _csv_without_rows(path):
+    """True for a CSV with a header (or a single blank line) and no data rows.
+
+    ovr.py writes such a file when it ran no quantifier at all on a dataset,
+    e.g. the {base}_det quantifiers when IBDD needs more training rows than the
+    dataset has. It needs no Parquet table: the manifest lists it under
+    empty_sources and verify_dataset accepts the missing table.
+    """
+    return path.endswith(".csv") and not _read_csv(path)[1]
 
 
 def _is_list_type(typ):
@@ -449,6 +464,7 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
     results_classes = None
     class_ids = set()
     label_kinds = set()
+    empty_sources = []  # source CSVs without data rows: no Parquet rows to write
 
     def builder(table):
         if table not in builders:
@@ -498,6 +514,8 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
                     name = _BATCH_RE.match(os.path.basename(rel)).group(2) if table == "test_scores_binary" else rel.split("/")[0]
                     for row in rows:
                         _check_model_file_name(path, name, row.get("model_id"))
+            if not rows:
+                empty_sources.append(rel)
             for row in rows:
                 builder(table).add(row)
                 for col in CLASS_ID_COLUMNS & set(row):
@@ -547,6 +565,10 @@ def convert_dataset(dataset_dir, out_run_dir, verify=True, include_incomplete=Fa
         "source_bytes": sum(os.path.getsize(os.path.join(dataset_dir, r)) for rels in sources.values() for r in rels),
         "parquet_bytes": sum(os.path.getsize(_table_path(out_run_dir, t, dataset, part)) for t in builders),
         "rows": row_counts,
+        # No table at all: the run wrote no data rows for this dataset (e.g. every
+        # quantifier skipped). The manifest still marks it as converted.
+        "empty": not row_counts,
+        "empty_sources": empty_sources,
         "headers": headers,
         "extra_files": sources.get("_extra", []),
         "verified": None,
@@ -653,7 +675,9 @@ def verify_dataset(dataset_dir, out_run_dir, manifest=None, part=None):
                 chk.check(same, f"_extra/{rel}: copy missing or different")
             continue
         if table not in tables:
-            chk.check(False, f"{table}: no Parquet file for {len(rels)} source files")
+            # Source files without data rows give no table; anything else is lost.
+            with_rows = [rel for rel in rels if not _csv_without_rows(os.path.join(dataset_dir, rel))]
+            chk.check(not with_rows, f"{table}: no Parquet file for {len(with_rows)} source files with rows")
             continue
         rows = tables[table]
         schema = SCHEMAS[table]
