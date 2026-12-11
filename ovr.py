@@ -98,7 +98,9 @@ RESULTS_ROOT = os.path.join("results", "ovr_results_recommender")
 # {base}_ibdd and {base}_rec quantifiers, test and training scores, the IBDD
 # trace, reference and images). Its UPP batches and IBDD flags are the
 # recommender run's (both seeded), so the rows line up batch by batch.
-RESULTS_PART = "det"
+# horizontal_mix_11 local run: the recommender set without {base}_gamma, plus the
+# {base}_det family, all in one run of its own (no part).
+RESULTS_PART = None
 
 
 # Folder of the CSV/NPZ files this run writes (see RESULTS_PART).
@@ -111,7 +113,7 @@ def results_source_root():
 # file structure). Set to False to skip writing them; the final
 # <dataset>_results.csv is always written. Off in the detector part: the
 # recommender run holds the same test and training scores.
-SAVE_DISTRIBUTIONS = False
+SAVE_DISTRIBUTIONS = True
 
 # Toggle the per-batch drift detector trace: <RESULTS_ROOT>/<dataset>/
 # detector_trace.csv, one row per (batch, detector, model) with the statistic
@@ -119,12 +121,12 @@ SAVE_DISTRIBUTIONS = False
 # one-vs-rest model, IBDD one row per batch (model_id "all"). Off in the
 # detector part: the recommender run has the same IBDD trace, and
 # detector_qnt_trace.csv repeats the gate's statistic and flag per batch.
-SAVE_DETECTOR_TRACE = False
+SAVE_DETECTOR_TRACE = True
 
 # Toggle persistence of the fitted dataset-level detectors: their calibration
 # distances and thresholds (<dataset>/distances_<name>.csv). Off in the
 # detector part: the recommender run saved the same IBDD calibration.
-SAVE_DETECTOR_REFERENCE = False
+SAVE_DETECTOR_REFERENCE = True
 
 # Toggle persistence of the IBDD images: the training reference image
 # (<dataset>/ibdd/reference.npz) and the image of every test batch as IBDD
@@ -132,7 +134,7 @@ SAVE_DETECTOR_REFERENCE = False
 # column order, the MSD and the drift flag). One compressed features x
 # batch_size array per batch, so this is the heaviest output of a run.
 # Off in the detector run: the recommender run already saved the same images.
-SAVE_IBDD_IMAGES = False
+SAVE_IBDD_IMAGES = True
 
 # Drift detectors that gate QuaDapt (see methods/drift_detectors). For every
 # name listed, the {base}_{name} quantifiers (base in GATED_BASES) are added to
@@ -161,7 +163,7 @@ GATED_BASES = ["DyS", "ACC", "PACC", "X", "MAX", "T50", "MS", "MS2", "SMM", "HDy
 # Toggle the {base}_{detector} families. When False the detectors in
 # DRIFT_DETECTORS are still fitted and traced (QuaDapt_Detector reads their
 # flags), but their gated quantifiers are not added to the binary list.
-RUN_GATED_VARIANTS = False
+RUN_GATED_VARIANTS = True
 
 # Toggle the CDT threshold source. When True, reuse the pre-computed CDT
 # thresholds from an existing <RESULTS_ROOT>/<dataset>/distances.csv instead of
@@ -178,14 +180,14 @@ USE_PRECOMPUTED_CDT_DISTANCES = False
 # multiclass classifier with its own 10-fold cross-validation, no per-batch
 # multiclass prediction. Only the binary and synthetic quantifiers are evaluated,
 # and the results CSV simply has no GAC/GPAC/EMQ/KDEy*/FM/HDx/PWK/CC2 rows.
-RUN_MULTICLASS = False
+RUN_MULTICLASS = True
 
 # Toggle the base and synthetic binary quantifiers (CC through HDy_syn in
 # process_single_dataset). When False the binary list holds only the
 # detector-gated and RESHAPE_VARIANTS families, so a run exercises just those.
 # The {base}_det quantifiers still compute their base quantifier on demand on
 # batches without drift.
-RUN_BASE_QUANTIFIERS = False
+RUN_BASE_QUANTIFIERS = True
 
 # Multiclass quantifiers evaluated when RUN_MULTICLASS is True. PWK and HDx are
 # only fitted when listed here. Full list: CC2, PWK, HDx, GAC, GPAC, FM, EMQ,
@@ -211,7 +213,7 @@ SYN_MEASURE = "topsoe"
 #              "mixing_gamma"), so the classes are mixed but never swapped.
 # e.g. add "gammamin": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "min"}
 # The detector run adds none: QuaDapt_Detector runs its own gamma1 search.
-RESHAPE_VARIANTS = {}
+RESHAPE_VARIANTS = {"gamma1": {"scores_source": "mixing_gamma", "n_grid": 40}}
 
 # QuaDapt_Recommender (methods/quadapt.py): on every batch, run the DyS search
 # over the model's training scores, the gamma1 reshapes of them and the MoSS
@@ -222,7 +224,7 @@ RESHAPE_VARIANTS = {}
 # {base}_syn quantifiers (which redraw) are left untouched. RECOMMENDER_PARAMS
 # go to QuaDapt_Recommender; a RESHAPE_VARIANTS entry with the same
 # mixing_gamma settings shares its gamma1 search with the recommender.
-RUN_RECOMMENDER = False
+RUN_RECOMMENDER = True
 RECOMMENDER_SUFFIX = "rec"
 RECOMMENDER_PARAMS = {"n_grid": 40}
 
@@ -292,7 +294,16 @@ DELETE_SOURCES_AFTER_PARQUET = True
 # datasets/synthetic/). Those files carry their own temporal batching in the `t`
 # column: 50 bags at t = linspace(0, 1, 50). Bags 0..SYNTHETIC_TRAIN_LAST_BAG
 # (inclusive) form the training set, every later bag becomes one test batch.
-SYNTHETIC_TRAIN_LAST_BAG = 10
+# 0: train (and cross-validate, for the training scores) on the t = 0 bag only,
+# so training holds no drift and the 49 later bags are the test batches. Runs
+# before this change used 10 (bags 0-10, t <= 0.204, 39 test batches).
+SYNTHETIC_TRAIN_LAST_BAG = 0
+
+# Toggle the StandardScaler for the synthetic datasets. Their features are
+# already on a common scale (2D Gaussian blobs), so they are left as generated.
+# The other datasets keep scale_dataset's own check. Runs before this toggle
+# scaled them whenever that check fired.
+SCALE_SYNTHETIC = False
 
 # Size of the UPP test batches drawn for the non-synthetic datasets. Override
 # with -bs/--batch-size; any size other than DEFAULT_UPP_BATCH_SIZE writes to
@@ -1371,7 +1382,8 @@ def process_single_dataset(dataset_path):
     # column: train on the first bags and use every later bag as one test batch,
     # preserving the drift the generator encodes. Every other dataset keeps the
     # random 50/50 split plus UPP-sampled batches.
-    if is_synthetic_dataset(dataset_path):
+    synthetic = is_synthetic_dataset(dataset_path)
+    if synthetic:
         train_df, test_df, batch_indices, test_bags = split_synthetic_by_time(df)
         print(f"Synthetic split: train on bags 0..{SYNTHETIC_TRAIN_LAST_BAG} ({len(train_df)} rows), "
               f"{len(batch_indices)} test batches ({len(test_df)} rows)")
@@ -1379,9 +1391,12 @@ def process_single_dataset(dataset_path):
         train_df, test_df = train_test_split(df, test_size=0.5, stratify=df['class'], random_state=42)
         batch_indices, test_bags = None, None
 
-    train_df, train_scaler, scaled_flag = scale_dataset(train_df)
-    if scaled_flag:
-        test_df, _, _ = scale_dataset(test_df, scaler=train_scaler)
+    if synthetic and not SCALE_SYNTHETIC:
+        print("Synthetic dataset: features left unscaled (SCALE_SYNTHETIC = False)")
+    else:
+        train_df, train_scaler, scaled_flag = scale_dataset(train_df)
+        if scaled_flag:
+            test_df, _, _ = scale_dataset(test_df, scaler=train_scaler)
 
     tests = binarize_dataset(test_df)
 
@@ -1617,6 +1632,7 @@ def run_config():
         "quadapt_detector_params": QUADAPT_DETECTOR_PARAMS,
         "quadapt_detector_scores_batches": QUADAPT_DETECTOR_SCORES_BATCHES,
         "synthetic_train_last_bag": SYNTHETIC_TRAIN_LAST_BAG,
+        "scale_synthetic": SCALE_SYNTHETIC,
         "save_distributions": SAVE_DISTRIBUTIONS,
         "save_detector_trace": SAVE_DETECTOR_TRACE,
         "save_detector_reference": SAVE_DETECTOR_REFERENCE,
