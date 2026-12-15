@@ -98,8 +98,8 @@ RESULTS_ROOT = os.path.join("results", "ovr_results_recommender")
 # {base}_ibdd and {base}_rec quantifiers, test and training scores, the IBDD
 # trace, reference and images). Its UPP batches and IBDD flags are the
 # recommender run's (both seeded), so the rows line up batch by batch.
-# horizontal_mix_11 local run: the recommender set without {base}_gamma, plus the
-# {base}_det family, all in one run of its own (no part).
+# subclass_shift local run: base, syn, {base}_gamma, {base}_gamma1, {base}_ibdd,
+# {base}_rec and {base}_det families, all in one run of its own (no part).
 RESULTS_PART = None
 
 
@@ -213,7 +213,10 @@ SYN_MEASURE = "topsoe"
 #              "mixing_gamma"), so the classes are mixed but never swapped.
 # e.g. add "gammamin": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "min"}
 # The detector run adds none: QuaDapt_Detector runs its own gamma1 search.
-RESHAPE_VARIANTS = {"gamma1": {"scores_source": "mixing_gamma", "n_grid": 40}}
+RESHAPE_VARIANTS = {
+    "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
+    "gamma1": {"scores_source": "mixing_gamma", "n_grid": 40},
+}
 
 # QuaDapt_Recommender (methods/quadapt.py): on every batch, run the DyS search
 # over the model's training scores, the gamma1 reshapes of them and the MoSS

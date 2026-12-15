@@ -115,6 +115,31 @@ class DirichletSyntheticDataset:
     COVARIATE_SHIFT_RISE = 0.45
     COVARIATE_SHIFT_DECAY = 0.05
 
+    # --- Approach 9: subclass shift (3 blobs, 2 negative subclasses) -------
+    # Along x1: neg0 far from the positives, neg1 between neg0 and pos, close
+    # to the positives. Distances in units of the blob sd: neg0 at -1.75, neg1
+    # at 0, pos at +2.0. The whole layout is deliberately small (sd 0.08):
+    # ovr.py leaves synthetic features unscaled and fits
+    # LogisticRegression(C=1), so at this scale the L2 penalty keeps the
+    # classifier under-confident and the scores form two overlapping bumps
+    # (negatives ~0.1-0.3, positives ~0.85) instead of piling up at 0 and 1,
+    # as larger layouts do. The scale is tied to the 1000-row t=0 training bag:
+    # a much bigger training set weakens the penalty and sharpens the scores.
+    SUBCLASS_SD = 0.08
+    SUBCLASS_GEOMETRY = BlobGeometry(
+        means=((-1.75 * SUBCLASS_SD, 0.0), (0.0, 0.0), (2.0 * SUBCLASS_SD, 0.0)),
+        covs=(((SUBCLASS_SD ** 2, 0.0), (0.0, SUBCLASS_SD ** 2)),) * 3,
+        names=("neg0", "neg1", "pos"),
+        labels=(0, 0, 1),
+    )
+    # Share of neg1 inside the negative class: SUBCLASS_SHARE_START at t=0 (the
+    # training bag), down to SUBCLASS_SHARE_MIN at t=0.5 (easier: negatives
+    # pulled away from the positives), then up to SUBCLASS_SHARE_MAX at t=1
+    # (harder: negatives pushed into the positives). Both piecewise linear.
+    SUBCLASS_SHARE_START = 0.5
+    SUBCLASS_SHARE_MIN = 0.05
+    SUBCLASS_SHARE_MAX = 0.95
+
     def __init__(
         self, n_bags=50, samples_per_bag=320, random_state=None,
         label_shift=False,
@@ -306,6 +331,41 @@ class DirichletSyntheticDataset:
         return self._generate_bags(self.BINARY_GEOMETRY, params_at)
 
     # ------------------------------------------------------------------
+    # Approach 9 - subclass shift
+    # ------------------------------------------------------------------
+    def subclass_neg1_share(self, t):
+        """Share of ``neg1`` inside the negative class at time ``t``."""
+        start, low, high = self.SUBCLASS_SHARE_START, self.SUBCLASS_SHARE_MIN, self.SUBCLASS_SHARE_MAX
+        if t <= 0.5:
+            return start + (low - start) * (t / 0.5)
+        return low + (high - low) * ((t - 0.5) / 0.5)
+
+    def subclass_shift(self):
+        """Three stationary blobs; the mix of the two negative subclasses drifts.
+
+        ``neg0`` sits far from the positives and ``neg1`` next to them. The
+        classifier trained on the ``t = 0`` bag sees the negative score
+        distribution change only through the ``neg1`` share
+        (``subclass_neg1_share``): fewer ``neg1`` makes the classes easier to
+        tell apart (``t -> 0.5``), more ``neg1`` makes them harder (``t -> 1``).
+        The positive class never changes, so with a fixed classifier its score
+        distribution stays put. Class prevalence targets 50/50; the Dirichlet
+        target means are ``(0.5 (1 - w), 0.5 w, 0.5)`` with ``w`` the ``neg1``
+        share, so a high ``PREVALENCE_CONCENTRATION`` (e.g. 50) is needed for
+        each bag to follow ``w`` (with c = 1 the bags scatter almost at random).
+        """
+        def params_at(t):
+            w = self.subclass_neg1_share(t)
+            return {
+                "means": self.SUBCLASS_GEOMETRY.means,
+                "covs": self.SUBCLASS_GEOMETRY.covs,
+                "alpha": self._alpha_for_prevalence(
+                    (0.5 * (1.0 - w), 0.5 * w, 0.5), self.PREVALENCE_CONCENTRATION
+                ),
+            }
+        return self._generate_bags(self.SUBCLASS_GEOMETRY, params_at)
+
+    # ------------------------------------------------------------------
     # Approach 5 - temporal label shift
     # ------------------------------------------------------------------
     def temporal_label_shift(self):
@@ -489,6 +549,7 @@ APPROACHES = (
     # ("label_shift",             "label_shift2"),
     # ("global_covariate_shift",  "global_covariate_shift2"),
     ("horizontal_mix",          "horizontal_mix"),
+    # ("subclass_shift",          "subclass_shift"),
 )
 
 
