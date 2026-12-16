@@ -1,30 +1,12 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
 import quadapt_likelihood as ql
-from methods.quantifiers_utils import MoSS
-
-
-def test_moss_auc_endpoints_and_monotone():
-    assert ql.moss_auc(1.0) == pytest.approx(0.5)
-    a = ql.moss_auc(ql.M_GRID)
-    assert np.all(np.diff(a) < 0)
-    assert a[0] > 0.999
-
-
-@pytest.mark.parametrize("m", [0.1, 0.3, 0.5, 0.8])
-def test_empirical_auc_of_moss_matches_closed_form(m):
-    np.random.seed(0)
-    s = MoSS(40000, 0.5, m)
-    emp = ql.auc(s[s[:, 1] == 1, 0], s[s[:, 1] == 0, 0])
-    assert emp == pytest.approx(ql.moss_auc(m), abs=0.01)
-
-
-def test_auc_to_m_inverts_moss_auc():
-    m = np.array([0.05, 0.2, 0.45, 0.9])
-    assert ql.auc_to_m(ql.moss_auc(m)) == pytest.approx(m, abs=1e-3)
-    assert ql.auc_to_m(0.4) == pytest.approx(1.0)  # worse than random clips to m = 1
+import quadapt_variants as qv
+from methods.quantifiers_utils import DySyn_distance, MoSS, getHist
 
 
 def test_auc_counts_ties_as_half():
@@ -33,56 +15,99 @@ def test_auc_counts_ties_as_half():
     assert np.isnan(ql.auc([], [0.5]))
 
 
-def _fake_results(path):
-    # Every cell and prevalence bin: the classic AE is 0.20, the Syn AE 0.10,
-    # except ACC's Syn, which ties.
-    m = ql.M_GRID
-    prev = (np.arange(ql.N_PREV) + 0.5) / ql.N_PREV
-    tr, te, r1 = (a.ravel() for a in np.meshgrid(m, m, prev, indexing="ij"))
-    rows = []
-    for _, classic, syn, _, _ in ql.PAIRS:
-        rows.append(pd.DataFrame({"MFtr": tr, "MFte": te, "R_1": r1, "AE": 0.2, "Qnt": classic}))
-        rows.append(pd.DataFrame({"MFtr": tr, "MFte": te, "R_1": r1,
-                                  "AE": 0.2 if classic == "ACC" else 0.1, "Qnt": syn}))
-    pd.concat(rows).to_csv(path, index=False)
+@pytest.mark.parametrize("b", [4, 10, 30])
+def test_hist_matches_gethist(b):
+    rng = np.random.default_rng(1)
+    s = np.concatenate([rng.uniform(size=200), [0.0, 1.0, 0.5]])
+    assert ql.hist(s, b) == pytest.approx(getHist(s, b))
 
 
-def test_build_surface_win_and_gap(tmp_path):
-    csv = tmp_path / "syn.csv"
-    _fake_results(csv)
-    s = ql.build_surface(str(csv), cache=str(tmp_path / "surface.npz"))
-    acc = ql.PAIR_NAMES.index("ACC")
-    others = [k for k in range(len(ql.PAIRS)) if k != acc]
-    assert s["win"].shape == (len(ql.PAIRS), ql.N_M, ql.N_M, ql.N_PREV)
-    assert np.allclose(s["win"][acc], 0.5) and np.allclose(s["gap"][acc], 0.0)
-    assert np.allclose(s["win"][others], 1.0) and np.allclose(s["gap"][others], 0.1)
+def test_reference_fit_matches_brute_force_topsoe():
+    np.random.seed(0)
+    refs = [("a", 1.0, MoSS(400, 0.5, 0.3)[:200, 0], MoSS(400, 0.5, 0.3)[200:, 0]),
+            ("b", 2.0, np.random.uniform(size=150) ** 0.8, 1 - np.random.uniform(size=150) ** 0.8)]
+    test = np.random.uniform(size=100)
+    got = ql.ReferenceFit(refs).distances([test])[0]
+    for k, (_, _, p, n) in enumerate(refs):
+        want = np.mean([min(DySyn_distance(np.vstack([getHist(p, b) * a + getHist(n, b) * (1 - a),
+                                                      getHist(test, b)]), "topsoe") for a in ql.ALPHAS)
+                        for b in ql.BIN_SIZES])
+        assert got[k] == pytest.approx(want, rel=1e-9)
 
 
-def test_build_surface_refuses_empty_cells(tmp_path):
-    csv = tmp_path / "syn.csv"
-    _fake_results(csv)
-    df = pd.read_csv(csv)
-    df[~((df.MFtr == 0.5) & (df.MFte == 0.5))].to_csv(csv, index=False)
-    with pytest.raises(ValueError):
-        ql.build_surface(str(csv), cache=str(tmp_path / "surface.npz"))
+def test_reference_fit_prefers_the_reshape_that_made_the_test():
+    rng = np.random.default_rng(3)
+    pos, neg = rng.beta(5, 2, 3000), rng.beta(2, 5, 3000)
+    refs, g_meet = ql.references(pos, neg)
+    assert g_meet > 1  # positives above negatives: mixing runs upward
+    g = 1.6  # inside the mixing range (g_meet ~ 2.2)
+    tp, tn = (pos ** g)[:300], (1 - (1 - neg) ** g)[:300]
+    fit = ql.ReferenceFit(refs)
+    d = fit.distances([np.concatenate([tp, tn])])[0]
+    g1 = fit.source == "gamma1"
+    best = fit.param[g1][d[g1].argmin()]
+    assert d[g1].min() < d[fit.source == "train"][0]
+    assert abs(np.log(best / g)) < 0.1
 
 
-def test_lookup_hits_cells_and_interpolates():
-    arr = np.zeros((1, ql.N_M, ql.N_M, ql.N_PREV))
-    arr[0, :, :, 3] = np.add.outer(np.arange(ql.N_M), 10 * np.arange(ql.N_M))  # i + 10 j
-    prev = np.array([0.35, 0.35, 0.35, 0.35])
-    out = ql.lookup(arr, np.array([0.05, 0.95, 0.125, 2.0]), np.array([0.10, 0.95, 0.10, 0.10]), prev)[0]
-    assert out[0] == pytest.approx(0 + 10 * 1)
-    assert out[1] == pytest.approx(18 + 10 * 18)
-    assert out[2] == pytest.approx(1.5 + 10 * 1)  # halfway between MFtr 0.10 and 0.15
-    assert out[3] == pytest.approx(18 + 10 * 1)  # off the grid: clipped to 0.95
+def test_dashboard_id_handles_slugs_and_prefixes():
+    ids = {"land_use", "iris", "dataset_1457_amazon", "dataset_4552_bachchoralharmony"}
+    assert ql.dashboard_id("Land-use", ids) == "land_use"
+    assert ql.dashboard_id("IRIS", ids) == "iris"
+    assert ql.dashboard_id("dataset_1457_amazon-commerce-reviews", ids) == "dataset_1457_amazon"
+    assert ql.dashboard_id("unknown", ids) is None
 
 
-def test_wide_results_csv_becomes_long():
-    wide = pd.DataFrame({"qnt": ["ACC", "ACC_syn"], "batch_index": [0, 0],
-                         "c0_p": [0.3, 0.4], "c1_p": [0.7, 0.6], "c0_p_normalized": [0.3, 0.4],
-                         "c1_p_normalized": [0.7, 0.6], "c0_real": [0.35, 0.35], "c1_real": [0.65, 0.65]})
-    long = ql.wide_to_long(wide)
-    assert len(long) == 4
-    row = long[(long.qnt == "ACC_syn") & (long["class"] == "1")].iloc[0]
-    assert row.p == 0.6 and row.real == 0.65
+def test_dataset_descriptors_follow_the_dashboard():
+    data = {"classes": ["a", "b"], "y_test": np.array(["a"] * 6 + ["b"] * 4), "n_train": 10, "n_test": 10,
+            "batches": [np.array([0, 1, 2, 6]), np.array([0, 6, 7, 8])]}  # prevalences (.75,.25), (.25,.75)
+    d = ql.dataset_descriptors(data, n_features=4)
+    assert d["n_classes"] == 2
+    assert d["log_imbalance"] == pytest.approx(0.0)
+    assert d["entropy_norm"] == pytest.approx(1.0)
+    assert d["mean_tv"] == pytest.approx(0.25)
+    assert d["log_rows_per_col"] == pytest.approx(np.log(5))
+
+
+def test_model_features_picks_sum_to_one():
+    ref = pd.DataFrame({
+        "dataset": "x", "class": "1", "batch_index": [0, 1, 2], "prevalence": [0.2, 0.5, 0.8],
+        "auc_tr": 0.9, "auc_te": [0.85, 0.9, 0.95], "prior_tr": 0.3, "g_meet": 4.0,
+        "d_train": [0.10, 0.10, 0.10], "d_gamma1": [0.05, 0.20, 0.10], "p_gamma1": [2.0, 1.5, 1.2],
+        "d_gamma": [0.04, 0.2, 0.2], "p_gamma": [2.5, 0.5, 0.5], "d_syn": [0.08, 0.03, 0.2], "p_syn": [0.3, 0.5, 0.7],
+    })
+    f = ql.model_features(ref, {"n_classes": 3}).iloc[0]
+    assert f.pick_train + f.pick_gamma1 + f.pick_syn == pytest.approx(1.0)
+    assert f.pick_gamma1 == pytest.approx(1 / 3) and f.pick_syn == pytest.approx(1 / 3)
+    assert f.gain_gamma1 == pytest.approx(np.log(2) / 3)
+    assert f.n_classes == 3
+
+
+def _fake_dashboard(root):
+    rdir = root / "public" / "data" / "results" / "recommender"
+    rdir.mkdir(parents=True)
+    general = {"datasets": [{"id": "toy", "name": "Toy", "source": "ours", "meta": {"nClasses": 2}}]}
+    (rdir / "general.json").write_text(json.dumps(general))
+    methods = [{"name": "ACC", "meanAE": 0.10, "perClassAE": {"a": 0.10, "b": 0.10}},
+               {"name": "ACC_syn", "meanAE": 0.08, "perClassAE": {"a": 0.06, "b": 0.10}},
+               {"name": "ACC_gamma1", "meanAE": 0.12, "perClassAE": {"a": 0.12, "b": 0.12}}]
+    js = {"classes": ["a", "b"], "methods": methods, "tv": [0.1, 0.3],
+          "variantBoxes": {"members": {"ACC": {"classic": "ACC", "syn": "ACC_syn", "gamma1": "ACC_gamma1"}}},
+          "detectors": {"models": {"ibdd": {"all": {"flags": "10"}}}},
+          "families": [{"base": "ACC", "aeBase": [0.1, 0.2], "aeSyn": [0.05, 0.3]}]}
+    (rdir / "toy.json").write_text(json.dumps(js))
+
+
+def test_variants_load_reads_dashboard(tmp_path):
+    _fake_dashboard(tmp_path)
+    units, meta, batches = qv.load(str(tmp_path), "recommender")
+    syn_a = units[(units.variant == "syn") & (units["class"] == "a")].iloc[0]
+    assert syn_a.delta == pytest.approx(-0.04) and syn_a.win == 1
+    tie = units[(units.variant == "syn") & (units["class"] == "b")].iloc[0]
+    assert tie.win == 0.5
+    allrow = units[(units.variant == "gamma1") & (units["class"] == "__all__")].iloc[0]
+    assert allrow.delta == pytest.approx(0.02) and allrow.win == 0
+    assert meta.ibdd_drift_rate.iloc[0] == pytest.approx(0.5)
+    assert list(batches.ibdd_drift) == [True, False]
+    ov = qv.overview(units)
+    assert ov[(ov.variant == "syn") & (ov.base == "ALL")].dataset_win_rate.iloc[0] == 1.0
