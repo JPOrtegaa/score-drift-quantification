@@ -314,13 +314,8 @@ class DirichletSyntheticDataset:
         (``HORIZONTAL_MIX_END`` of the gap closed). There is no prevalence
         trend: alpha is the balanced ``Dir(1, 1) * PREVALENCE_CONCENTRATION``.
         """
-        mu0 = np.asarray(self.BINARY_GEOMETRY.means, dtype=float)
-        center_x = mu0[:, 0].mean()
-
         def params_at(t):
-            frac = self.HORIZONTAL_MIX_END * t
-            means = mu0.copy()
-            means[:, 0] = center_x + (mu0[:, 0] - center_x) * (1.0 - frac)
+            means = self.horizontal_mix_means(t)
             return {
                 "means": tuple(map(tuple, means)),
                 "covs": self.BINARY_GEOMETRY.covs,
@@ -329,6 +324,15 @@ class DirichletSyntheticDataset:
                 ),
             }
         return self._generate_bags(self.BINARY_GEOMETRY, params_at)
+
+    def horizontal_mix_means(self, t):
+        """Blob means (neg, pos) of ``horizontal_mix`` at time ``t``, shape (2, 2)."""
+        mu0 = np.asarray(self.BINARY_GEOMETRY.means, dtype=float)
+        center_x = mu0[:, 0].mean()
+        frac = self.HORIZONTAL_MIX_END * t
+        means = mu0.copy()
+        means[:, 0] = center_x + (mu0[:, 0] - center_x) * (1.0 - frac)
+        return means
 
     # ------------------------------------------------------------------
     # Approach 9 - subclass shift
@@ -537,6 +541,86 @@ def prevalence_per_timestep(csv_path):
     series = df.groupby("t")["label"].mean().sort_index()
     # pdb.set_trace()
     return concentration, series.index.to_numpy(), series.to_numpy()
+
+
+def reverse_bags(csv_in, csv_out, first_bag=None):
+    """Write ``csv_in`` with its bags in reverse temporal order.
+
+    The k-th sorted unique ``t`` is mapped to the (n-1-k)-th one through a
+    lookup (not ``1 - t``), so the new ``t`` values are exactly the old ones.
+    Every column is read and written as text, so the points and the ``t``
+    strings stay byte-identical; only the ``t`` column is remapped and the rows
+    are stably sorted by the new ``t``. The new bag 0 is the old last bag, row
+    for row, unless ``first_bag`` (a DataFrame of text columns, every column
+    but ``t``) is given: its rows then replace the new bag 0. Returns
+    ``(out_path, n_rows)``.
+    """
+    import pandas as pd
+
+    df = pd.read_csv(csv_in, dtype=str, keep_default_na=False)
+    t_float = df["t"].astype(float)
+    # One text form per value, ordered by the float value.
+    uniques = (
+        pd.DataFrame({"s": df["t"], "v": t_float})
+        .drop_duplicates("v")
+        .sort_values("v", kind="stable")["s"]
+        .tolist()
+    )
+    if len(set(df["t"])) != len(uniques):
+        raise ValueError("a t value is written in more than one text form")
+    n = len(uniques)
+    mirror = {uniques[k]: uniques[n - 1 - k] for k in range(n)}
+    df["t"] = df["t"].map(mirror)
+    order = df["t"].astype(float).argsort(kind="stable")
+    df = df.iloc[order.to_numpy()].reset_index(drop=True)
+    if first_bag is not None:
+        first_t = uniques[0]
+        first_bag = first_bag.assign(t=first_t)[df.columns]
+        df = pd.concat([first_bag, df[df["t"] != first_t]], ignore_index=True)
+    out_path = Path(csv_out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out_path, index=False, lineterminator="\n")
+    return out_path, len(df)
+
+
+def reverse_horizontal_mix_matched(csv_in, csv_out, seed=1):
+    """``reverse_bags`` for a ``horizontal_mix`` CSV, with the new first bag
+    redrawn to the prevalence of the original first bag.
+
+    Each horizontal_mix bag draws its own prevalence, so the last bag (the
+    reversed run's training bag) can be almost one class (1.7 % positives in
+    horizontal_mix_11). This keeps that bag's geometry (the ``horizontal_mix``
+    blob means at its ``t``, ``ISO_COV``) but draws it with the class counts
+    of the original first bag (599 positives / 401 negatives in
+    horizontal_mix_11), so forward and reverse train on the same prevalence.
+    The points come from ``numpy.random.default_rng(seed)`` (not 0: the
+    generator's own random_state=0 stream would repeat the first bag's noise),
+    negatives then positives, as ``_generate_bags`` orders them. Every other
+    bag is copied unchanged. Returns ``(out_path, n_rows)``.
+    """
+    import pandas as pd
+
+    df = pd.read_csv(csv_in, dtype=str, keep_default_na=False)
+    t_float = df["t"].astype(float)
+    t_first, t_last = t_float.min(), t_float.max()
+    first = df[t_float == t_first]
+    n_pos = int((first["label"] == "1").sum())
+    n_neg = len(first) - n_pos
+
+    ds = DirichletSyntheticDataset()
+    means = ds.horizontal_mix_means(t_last)
+    geometry = ds.BINARY_GEOMETRY
+    rng = np.random.default_rng(seed)
+    parts = []
+    for k, n_k in enumerate((n_neg, n_pos)):
+        X = rng.multivariate_normal(means[k], geometry.covs[k], size=n_k)
+        parts.append(pd.DataFrame({
+            "x1": [repr(float(v)) for v in X[:, 0]],
+            "x2": [repr(float(v)) for v in X[:, 1]],
+            "label": str(geometry.labels[k]),
+            "blob": geometry.names[k],
+        }))
+    return reverse_bags(csv_in, csv_out, first_bag=pd.concat(parts, ignore_index=True))
 
 
 APPROACHES = (
