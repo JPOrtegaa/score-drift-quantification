@@ -156,14 +156,27 @@ SAVE_IBDD_IMAGES = False
 # The "detcdt" part runs CDT only, as the gate of {base}_detcdt.
 DRIFT_DETECTORS = ["cdt"]
 
-# Constructor arguments per detector. CDT also gets its own RandomForest in
-# fit_cdt_detector, and its calibration bag size (sizes) and IBDD's
-# window_length default to the test batch size. CDT keeps both thresholds
-# (mean -/+ 2 sd of its calibration distances); the paper uses the upper only.
+# Constructor arguments per detector. CDT's calibration bag size (sizes) and
+# IBDD's window_length default to the test batch size; with CDT_CALIBRATION
+# "split", CDT also gets its own copy of the OvR classifier (new_classifier).
+# CDT keeps both thresholds (mean -/+ 2 sd of its calibration distances); the
+# paper uses the upper only.
 DETECTOR_PARAMS = {
     "cdt": {"measure": "topsoe"},
     "ibdd": {"image_backend": "jpeg", "n_permutations": 20},
 }
+
+# Where CDT learns its thresholds (see train_one_vs_rest_classifiers):
+#   "split"  - the CDT paper's recipe (CDT.fit): a second classifier trained on
+#              half of the training set, bags from the other half. Its band comes
+#              from another model than the main one whose scores CDT tests, and
+#              until 2026-12-17 it was the only mode.
+#   "cv"     - the main OvR model's own 10-fold out-of-fold scores
+#              (CDT.from_cv_scores): fold k's scores fill the bags, the other
+#              folds' are the reference. No extra fit; binary bags.
+#   "cv_upp" - as "cv", with bags drawn as UPP draws the test batches, over the
+#              original classes, so the mix inside "rest" moves as in the test.
+CDT_CALIBRATION = "cv_upp"
 
 # Base quantifiers that get a detector-gated variant {base}_{detector}.
 GATED_BASES = ["DyS", "ACC", "PACC", "X", "MAX", "T50", "MS", "MS2", "SMM", "HDy"]
@@ -710,8 +723,11 @@ def _fit_job(X_df, y, train_idx=None, val_idx=None):
 # scores come out exactly as from fitting one fold after another.
 # Returns {key: (fitted model, validation_scores, y_validation)}: each
 # validation row's probabilities with its label, and the labels alone in the
-# same (shuffled) row order.
-def cross_validated_fits(X_df, targets, n_jobs=None):
+# same (shuffled) row order. with_folds=True appends, in that row order, each
+# validation row's position in X_df (row_index) and the fold that scored it
+# (fold_id, 0..CV_FOLDS-1): what CDT needs to calibrate on these scores (see
+# cdt_from_cv). The scores themselves do not change.
+def cross_validated_fits(X_df, targets, n_jobs=None, with_folds=False):
     splits = {
         key: list(StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=42).split(X_df, y))
         for key, y in targets.items()
@@ -728,6 +744,10 @@ def cross_validated_fits(X_df, targets, n_jobs=None):
         clf = next(outputs)
         y_validation = np.concatenate([y[val_idx] for _, val_idx in splits[key]])
         fits[key] = (clf, np.vstack(folds), y_validation)
+        if with_folds:
+            row_index = np.concatenate([val_idx for _, val_idx in splits[key]])
+            fold_id = np.concatenate([np.full(len(val_idx), k) for k, (_, val_idx) in enumerate(splits[key])])
+            fits[key] += (row_index, fold_id)
     return fits
 
 # What the binary quantifiers read from a model's cross-validated scores: the
@@ -742,12 +762,31 @@ def binary_score_summary(validation_scores):
 # None), as the CDT paper does, unless DETECTOR_PARAMS["cdt"] sets sizes. Its mean
 # DyS distance grows as the bag shrinks (noisier histograms): calibrated on bags
 # of 1000 and tested on batches of 100, it flagged ~all batches in a smoke test.
+# It calibrates with new_classifier(), the one-vs-rest models' own classifier,
+# because its statistic is computed on those models' scores. Until 2026-12-17 it
+# used a RandomForest(200) here while the OvR models were LogisticRegression, so
+# its thresholds came from another classifier's score distributions.
 def fit_cdt_detector(bin_train_df, batch_size=None):
     params = dict(DETECTOR_PARAMS["cdt"])
     params.setdefault("sizes", UPP_BATCH_SIZE if batch_size is None else batch_size)
-    cdt = CDT(classifier=RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1), **params)
+    cdt = CDT(classifier=new_classifier(), **params)
     cdt.fit(bin_train_df)
     return cdt
+
+# CDT calibrated on one OvR model's cross-validated scores (CDT_CALIBRATION
+# "cv"/"cv_upp", see CDT.from_cv_scores): validation_scores, row_index and
+# fold_id as cross_validated_fits(with_folds=True) gives them, labels the
+# training set's original labels (row order of train_df). Small arrays only, so
+# the models of a dataset calibrate in parallel (train_one_vs_rest_classifiers).
+def cdt_from_cv(validation_scores, row_index, fold_id, labels, batch_size=None, mode=None):
+    mode = CDT_CALIBRATION if mode is None else mode
+    if mode not in ("cv", "cv_upp"):
+        raise ValueError(f"cdt_from_cv needs CDT_CALIBRATION 'cv' or 'cv_upp', not {mode!r}")
+    params = dict(DETECTOR_PARAMS["cdt"])
+    params.setdefault("sizes", UPP_BATCH_SIZE if batch_size is None else batch_size)
+    bag_labels = np.asarray(labels)[row_index] if mode == "cv_upp" else None
+    return CDT.from_cv_scores(validation_scores[:, 1].astype(float), validation_scores[:, 2].astype(int),
+                              fold_id, bag_labels=bag_labels, **params)
 
 # One model on train_df's own labels: the multiclass classifier, or a binary
 # one (with its CDT when fit_cdt). Its folds and refit run in parallel (see
@@ -804,7 +843,9 @@ def fit_dataset_detectors(train_df, batch_size, dataset_dir=None):
 # Train the one-vs-rest models of train_df (one per ovr_positive_classes, keyed
 # by that class, in that order) with every fold of every model in parallel
 # (cross_validated_fits), without a copy of the training set per class. CDTs,
-# when on, are fitted one model after another afterwards, on bags of batch_size.
+# when on, are calibrated afterwards on bags of batch_size: on those models' own
+# fold scores, every model in parallel (CDT_CALIBRATION "cv"/"cv_upp"), or with
+# their own split and classifier, one model after another ("split").
 def train_one_vs_rest_classifiers(train_df, dataset_dir=None, n_jobs=None, batch_size=None):
     classifiers = {}
     run_cdt = "cdt" in DRIFT_DETECTORS
@@ -837,24 +878,36 @@ def train_one_vs_rest_classifiers(train_df, dataset_dir=None, n_jobs=None, batch
     # probabilities in their last digit (~1e-16). One copy for all models keeps
     # the training scores bit for bit what they were.
     X_train = train_df.copy().drop(columns=['class'])
-    fits = cross_validated_fits(X_train, {cls: (labels == cls).astype(int) for cls in positives}, n_jobs)
+    fits = cross_validated_fits(X_train, {cls: (labels == cls).astype(int) for cls in positives}, n_jobs,
+                                with_folds=True)
 
     # Only train a fresh CDT when we are not reusing pre-computed thresholds.
     fit_cdt = run_cdt and not USE_PRECOMPUTED_CDT_DISTANCES
+    if CDT_CALIBRATION not in ("split", "cv", "cv_upp"):
+        raise ValueError(f"Unknown CDT_CALIBRATION {CDT_CALIBRATION!r}; use 'split', 'cv' or 'cv_upp'")
+    cv_cdts = {}
+    if fit_cdt and CDT_CALIBRATION != "split":
+        jobs = [delayed(cdt_from_cv)(fits[cls][1], fits[cls][3], fits[cls][4], labels, batch_size, CDT_CALIBRATION)
+                for cls in positives]
+        workers = min(len(jobs), N_JOBS if n_jobs is None else n_jobs)
+        cv_cdts = dict(zip(positives, Parallel(n_jobs=workers, backend='loky')(jobs)))
+
     first_saved = True
     for cls in positives:
-        clf, validation_scores, _ = fits[cls]
+        clf, validation_scores = fits[cls][:2]
         tpr_fpr, pos_scores, neg_scores = binary_score_summary(validation_scores)
         cdt = None
-        if fit_cdt:
+        if fit_cdt and CDT_CALIBRATION == "split":
             bin_train_df = train_df.copy()
             bin_train_df['class'] = (labels == cls).astype(int)
             cdt = fit_cdt_detector(bin_train_df, batch_size)
+        elif fit_cdt:
+            cdt = cv_cdts[cls]
 
         # Per-class detectors that gate this model's quantifiers (the
         # dataset-level ones are evaluated once per batch in
         # process_single_batch). CDT is kept as a thresholds-only instance: the
-        # batches run in joblib workers, so the fitted RandomForest and
+        # batches run in joblib workers, so its fitted classifier ("split") and
         # distances are not shipped with it.
         detectors = {}
         if not run_cdt:
@@ -1634,6 +1687,7 @@ def run_config():
         "gated_bases": GATED_BASES,
         "run_gated_variants": RUN_GATED_VARIANTS,
         "use_precomputed_cdt_distances": USE_PRECOMPUTED_CDT_DISTANCES,
+        "cdt_calibration": CDT_CALIBRATION,
         "run_multiclass": RUN_MULTICLASS,
         "multiclass_quantifiers": MULTICLASS_QUANTIFIERS,
         "run_base_quantifiers": RUN_BASE_QUANTIFIERS,
