@@ -98,9 +98,13 @@ RESULTS_ROOT = os.path.join("results", "ovr_results_recommender")
 # {base}_ibdd and {base}_rec quantifiers, test and training scores, the IBDD
 # trace, reference and images). Its UPP batches and IBDD flags are the
 # recommender run's (both seeded), so the rows line up batch by batch.
-# subclass_shift local run: base, syn, {base}_gamma, {base}_gamma1, {base}_ibdd,
-# {base}_rec and {base}_det families, all in one run of its own (no part).
-RESULTS_PART = None
+# The IBDD-gated detector run was part "det" ({base}_det). The CDT-gated one is
+# part "detcdt": its quantifiers are {base}_detcdt (QUADAPT_DETECTOR_SUFFIX), its
+# CSV/NPZ files go to results/ovr_results_recommender_detcdt/<dataset>/ and its
+# Parquet to <table>/<dataset>+detcdt.parquet, so no file, folder or method name
+# is shared with the "det" part. Only CDT runs here (no IBDD), so its detector
+# trace and distances.csv hold CDT rows only, none of which the run has.
+RESULTS_PART = "detcdt"
 
 
 # Folder of the CSV/NPZ files this run writes (see RESULTS_PART).
@@ -113,14 +117,14 @@ def results_source_root():
 # file structure). Set to False to skip writing them; the final
 # <dataset>_results.csv is always written. Off in the detector part: the
 # recommender run holds the same test and training scores.
-SAVE_DISTRIBUTIONS = True
+SAVE_DISTRIBUTIONS = False
 
 # Toggle the per-batch drift detector trace: <RESULTS_ROOT>/<dataset>/
 # detector_trace.csv, one row per (batch, detector, model) with the statistic
 # the detector computed, its thresholds and the drift flag. CDT gets one row per
-# one-vs-rest model, IBDD one row per batch (model_id "all"). Off in the
-# detector part: the recommender run has the same IBDD trace, and
-# detector_qnt_trace.csv repeats the gate's statistic and flag per batch.
+# one-vs-rest model, IBDD one row per batch (model_id "all"). Off in the IBDD
+# "det" part (the recommender run has the same IBDD trace); on in the "detcdt"
+# part, whose CDT rows (mean-over-bins statistic) the recommender run lacks.
 SAVE_DETECTOR_TRACE = True
 
 # Toggle persistence of the fitted dataset-level detectors: their calibration
@@ -134,7 +138,7 @@ SAVE_DETECTOR_REFERENCE = True
 # column order, the MSD and the drift flag). One compressed features x
 # batch_size array per batch, so this is the heaviest output of a run.
 # Off in the detector run: the recommender run already saved the same images.
-SAVE_IBDD_IMAGES = True
+SAVE_IBDD_IMAGES = False
 
 # Drift detectors that gate QuaDapt (see methods/drift_detectors). For every
 # name listed, the {base}_{name} quantifiers (base in GATED_BASES) are added to
@@ -146,12 +150,16 @@ SAVE_IBDD_IMAGES = True
 #            test scores, one detector per one-vs-rest model.
 #   "ibdd" - Image-Based Drift Detector: MSD between images of the training and
 #            test-batch features, one detector per dataset shared by every model.
-# The recommender run leaves CDT out: CDT's drift statistic (DyS) did not change
-# with the DySyn bin update, but its {base}_cdt results are not rerun.
-DRIFT_DETECTORS = ["ibdd"]
+# The recommender run left CDT out. Since 2026-12-17 CDT's statistic is the mean
+# DyS distance over bins 4-30 (it was the minimum over 2-30, the 2-bin leftover),
+# so {base}_cdt results and CDT traces from before then are not comparable.
+# The "detcdt" part runs CDT only, as the gate of {base}_detcdt.
+DRIFT_DETECTORS = ["cdt"]
 
 # Constructor arguments per detector. CDT also gets its own RandomForest in
-# train_classifier; IBDD's window_length defaults to the test batch size.
+# fit_cdt_detector, and its calibration bag size (sizes) and IBDD's
+# window_length default to the test batch size. CDT keeps both thresholds
+# (mean -/+ 2 sd of its calibration distances); the paper uses the upper only.
 DETECTOR_PARAMS = {
     "cdt": {"measure": "topsoe"},
     "ibdd": {"image_backend": "jpeg", "n_permutations": 20},
@@ -163,7 +171,7 @@ GATED_BASES = ["DyS", "ACC", "PACC", "X", "MAX", "T50", "MS", "MS2", "SMM", "HDy
 # Toggle the {base}_{detector} families. When False the detectors in
 # DRIFT_DETECTORS are still fitted and traced (QuaDapt_Detector reads their
 # flags), but their gated quantifiers are not added to the binary list.
-RUN_GATED_VARIANTS = True
+RUN_GATED_VARIANTS = False
 
 # Toggle the CDT threshold source. When True, reuse the pre-computed CDT
 # thresholds from an existing <RESULTS_ROOT>/<dataset>/distances.csv instead of
@@ -180,14 +188,14 @@ USE_PRECOMPUTED_CDT_DISTANCES = False
 # multiclass classifier with its own 10-fold cross-validation, no per-batch
 # multiclass prediction. Only the binary and synthetic quantifiers are evaluated,
 # and the results CSV simply has no GAC/GPAC/EMQ/KDEy*/FM/HDx/PWK/CC2 rows.
-RUN_MULTICLASS = True
+RUN_MULTICLASS = False
 
 # Toggle the base and synthetic binary quantifiers (CC through HDy_syn in
 # process_single_dataset). When False the binary list holds only the
 # detector-gated and RESHAPE_VARIANTS families, so a run exercises just those.
 # The {base}_det quantifiers still compute their base quantifier on demand on
 # batches without drift.
-RUN_BASE_QUANTIFIERS = True
+RUN_BASE_QUANTIFIERS = False
 
 # Multiclass quantifiers evaluated when RUN_MULTICLASS is True. PWK and HDx are
 # only fitted when listed here. Full list: CC2, PWK, HDx, GAC, GPAC, FM, EMQ,
@@ -213,10 +221,7 @@ SYN_MEASURE = "topsoe"
 #              "mixing_gamma"), so the classes are mixed but never swapped.
 # e.g. add "gammamin": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "min"}
 # The detector run adds none: QuaDapt_Detector runs its own gamma1 search.
-RESHAPE_VARIANTS = {
-    "gamma": {"scores_source": "shared_gamma", "n_grid": 40, "g_top": "max"},
-    "gamma1": {"scores_source": "mixing_gamma", "n_grid": 40},
-}
+RESHAPE_VARIANTS = {}
 
 # QuaDapt_Recommender (methods/quadapt.py): on every batch, run the DyS search
 # over the model's training scores, the gamma1 reshapes of them and the MoSS
@@ -227,7 +232,7 @@ RESHAPE_VARIANTS = {
 # {base}_syn quantifiers (which redraw) are left untouched. RECOMMENDER_PARAMS
 # go to QuaDapt_Recommender; a RESHAPE_VARIANTS entry with the same
 # mixing_gamma settings shares its gamma1 search with the recommender.
-RUN_RECOMMENDER = True
+RUN_RECOMMENDER = False
 RECOMMENDER_SUFFIX = "rec"
 RECOMMENDER_PARAMS = {"n_grid": 40}
 
@@ -261,8 +266,11 @@ RECOMMENDER_SCORES_BATCHES = 40
 # with a matching RESHAPE_VARIANTS entry and the recommender, the synthetic one
 # with the recommender. QUADAPT_DETECTOR_PARAMS go to QuaDapt_Detector.
 RUN_QUADAPT_DETECTOR = True
-QUADAPT_DETECTOR_SUFFIX = "det"
-QUADAPT_DETECTOR_GATE = "ibdd"
+# "det" with the IBDD gate (part "det"), "detcdt" with the CDT gate (part
+# "detcdt"): a different gate needs a different suffix, or the two families
+# share method names in results_parquet.load().
+QUADAPT_DETECTOR_SUFFIX = "detcdt"
+QUADAPT_DETECTOR_GATE = "cdt"
 QUADAPT_DETECTOR_PARAMS = {"n_grid": 40}
 
 # Toggle the per-batch QuaDapt_Detector trace: <RESULTS_ROOT>/<dataset>/
@@ -730,20 +738,26 @@ def binary_score_summary(validation_scores):
     neg_scores = validation_scores[validation_scores[:, 2] == 0, 1].astype(float)
     return tpr_fpr, pos_scores, neg_scores
 
-def fit_cdt_detector(bin_train_df):
-    cdt = CDT(classifier=RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1), **DETECTOR_PARAMS["cdt"])
+# CDT calibrates on bags of the test batch size (batch_size, UPP_BATCH_SIZE when
+# None), as the CDT paper does, unless DETECTOR_PARAMS["cdt"] sets sizes. Its mean
+# DyS distance grows as the bag shrinks (noisier histograms): calibrated on bags
+# of 1000 and tested on batches of 100, it flagged ~all batches in a smoke test.
+def fit_cdt_detector(bin_train_df, batch_size=None):
+    params = dict(DETECTOR_PARAMS["cdt"])
+    params.setdefault("sizes", UPP_BATCH_SIZE if batch_size is None else batch_size)
+    cdt = CDT(classifier=RandomForestClassifier(n_estimators=200, random_state=42, n_jobs=-1), **params)
     cdt.fit(bin_train_df)
     return cdt
 
 # One model on train_df's own labels: the multiclass classifier, or a binary
 # one (with its CDT when fit_cdt). Its folds and refit run in parallel (see
 # cross_validated_fits).
-def train_classifier(train_df, fit_cdt=True, n_jobs=None):
+def train_classifier(train_df, fit_cdt=True, n_jobs=None, batch_size=None):
     X_train = train_df.drop(columns=['class'])
     y_train = train_df['class']
     binary = len(y_train.unique()) == 2
 
-    cdt = fit_cdt_detector(train_df) if fit_cdt and binary else None
+    cdt = fit_cdt_detector(train_df, batch_size) if fit_cdt and binary else None
 
     clf, validation_scores, y_validation = cross_validated_fits(X_train, {"model": y_train.to_numpy()}, n_jobs)["model"]
 
@@ -790,8 +804,8 @@ def fit_dataset_detectors(train_df, batch_size, dataset_dir=None):
 # Train the one-vs-rest models of train_df (one per ovr_positive_classes, keyed
 # by that class, in that order) with every fold of every model in parallel
 # (cross_validated_fits), without a copy of the training set per class. CDTs,
-# when on, are fitted one model after another afterwards.
-def train_one_vs_rest_classifiers(train_df, dataset_dir=None, n_jobs=None):
+# when on, are fitted one model after another afterwards, on bags of batch_size.
+def train_one_vs_rest_classifiers(train_df, dataset_dir=None, n_jobs=None, batch_size=None):
     classifiers = {}
     run_cdt = "cdt" in DRIFT_DETECTORS
 
@@ -835,7 +849,7 @@ def train_one_vs_rest_classifiers(train_df, dataset_dir=None, n_jobs=None):
         if fit_cdt:
             bin_train_df = train_df.copy()
             bin_train_df['class'] = (labels == cls).astype(int)
-            cdt = fit_cdt_detector(bin_train_df)
+            cdt = fit_cdt_detector(bin_train_df, batch_size)
 
         # Per-class detectors that gate this model's quantifiers (the
         # dataset-level ones are evaluated once per batch in
@@ -1415,12 +1429,12 @@ def process_single_dataset(dataset_path):
     # sides of the OvR problem.
     is_binary_dataset = len(classes) == 2
 
-    # Dataset-level drift detectors (IBDD) compare whole test batches, so they
-    # are fitted for the batch size: the synthetic bag size or the UPP size.
+    # The drift detectors are fitted for the test batch size (the synthetic bag
+    # size or the UPP size): IBDD's window and CDT's calibration bags.
     batch_size = len(batch_indices[0]) if batch_indices is not None else UPP_BATCH_SIZE
     dataset_detectors = fit_dataset_detectors(train_df, batch_size, dataset_dir)
 
-    classifiers = train_one_vs_rest_classifiers(train_df, dataset_dir)
+    classifiers = train_one_vs_rest_classifiers(train_df, dataset_dir, batch_size=batch_size)
 
     # The plain (non-OvR) classifier and its cross-validated scores only feed the
     # multiclass quantifiers, so its 10-fold fit is skipped along with them.

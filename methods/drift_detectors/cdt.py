@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold, train_test_split
 
-from ..quantifiers import DyS
+from ..quantifiers import DyS, DYSYN_BIN_SIZES
 from .base import DriftDetector
 
 
@@ -14,8 +14,13 @@ class CDT(DriftDetector):
     # random_state seeds the calibration bags drawn in fit(): one generator per
     # fit, so fit() is reproducible while every bag is still a different draw.
     # None falls back to numpy's global RNG (the behavior before the seed existed).
+    # bins and distance_reduce set the DyS distance used both to calibrate and to
+    # test: the mean over DYSYN_BIN_SIZES (4-30), as DySyn scores its candidates.
+    # The minimum over bins 2-30 (the CDT before 2026-12-17: bins=None,
+    # distance_reduce="min") is in practice always the 2-bin fit leftover, ~1e-12,
+    # so it only saw whether the share of scores >= 0.5 left the training range.
     def __init__(self, classifier=None, sizes=1000, repetitions=10, pos_prev = np.linspace(0, 1, 100), measure="topsoe",
-                 random_state=42):
+                 random_state=42, bins=DYSYN_BIN_SIZES, distance_reduce="mean"):
         self.classifier = classifier
         # Allow a single batch size (scalar) or multiple sizes (iterable)
         self.sizes = [sizes] if np.isscalar(sizes) else sizes
@@ -23,6 +28,8 @@ class CDT(DriftDetector):
         self.pos_prev = pos_prev
         self.measure = measure
         self.random_state = random_state
+        self.bins = bins
+        self.distance_reduce = distance_reduce
         self.distances = None
         self.thr_upper, self.thr_lower = None, None
 
@@ -86,8 +93,7 @@ class CDT(DriftDetector):
 
                     test_scores = self._test_batch(validation, n_pos, size, rng)
 
-                    _, distance = DyS(pos_scores, neg_scores, test_scores, return_distance=True, measure=self.measure)
-                    distances.append(distance)
+                    distances.append(self._distance(pos_scores, neg_scores, test_scores))
 
         # Threshold calculation based on the extracted distances (mean + 2*std)
         self.distances = np.array(distances)
@@ -96,7 +102,14 @@ class CDT(DriftDetector):
         self.thr_lower = np.mean(distances) - (2 * sd)
         return self
 
+    # DyS distance between the training score distributions and a test batch,
+    # the same in fit() and statistic(). bins=None keeps DyS's own bins (2-30).
+    def _distance(self, pos_scores, neg_scores, test_scores):
+        bins = {} if self.bins is None else {"bins": self.bins}
+        _, distance = DyS(pos_scores, neg_scores, test_scores, return_distance=True, measure=self.measure,
+                          distance_reduce=self.distance_reduce, **bins)
+        return distance
+
     # DyS distance between the training score distributions and the test batch.
     def statistic(self, ctx):
-        _, distance = DyS(ctx.pos_scores, ctx.neg_scores, ctx.test_scores, return_distance=True, measure=self.measure)
-        return distance
+        return self._distance(ctx.pos_scores, ctx.neg_scores, ctx.test_scores)

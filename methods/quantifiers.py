@@ -57,7 +57,15 @@ def ACC(test, TprFpr, thr=0.5):
 
     return np.array([result, 1 - result], dtype=float)
 
-def DyS(p_score, n_score, test, measure="topsoe", bins=np.append(np.arange(2, 22, 2), 30), err=1e-5, return_distance=False):
+# distance_reduce sets how the per-bin distances become the one returned with
+# return_distance: "min" (the default, the original DyS) or "mean". With bin
+# count 2 in bins, "min" is in practice always the 2-bin value, which one alpha
+# fits almost exactly (see DYSYN_BIN_SIZES); CDT uses "mean" over DYSYN_BIN_SIZES.
+# The prevalence estimate (median alpha over bins) does not depend on it.
+def DyS(p_score, n_score, test, measure="topsoe", bins=np.append(np.arange(2, 22, 2), 30), err=1e-5, return_distance=False,
+        distance_reduce="min"):
+    if distance_reduce not in ("min", "mean"):
+        raise ValueError(f"distance_reduce must be 'min' or 'mean', got {distance_reduce!r}")
     results = []
     distances = []
 
@@ -79,7 +87,7 @@ def DyS(p_score, n_score, test, measure="topsoe", bins=np.append(np.arange(2, 22
     prevalences = np.array([result, 1 - result])
 
     if return_distance:
-        return [prevalences, min(distances)]
+        return [prevalences, min(distances) if distance_reduce == "min" else float(np.mean(distances))]
 
     return prevalences
 

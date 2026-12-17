@@ -1,0 +1,33 @@
+# Detector experiment (QuaDapt_Detector), CDT-gated, sabethes half: only the {base}_detcdt family, added as part "detcdt" of the recommender run.
+# CDT (DRIFT_DETECTORS = ["cdt"], mean DyS distance over bins 4-30) flags each test batch per one-vs-rest model: no drift -> base quantifier,
+# drift -> the closer of the gamma1 / synthetic DyS searches feeds QuaDapt. CDT calibrates on bags of 100 (the UPP batch size), two-sided thresholds. The IBDD-gated run is the separate part "det" ({base}_det, detector_sabethes.txt).
+# Same datasets as detector_sabethes.txt. CSVs go to results/ovr_results_recommender_detcdt/<dataset>/ (deleted after a verified conversion); the Parquet goes
+# beside the recommender tables as results/ovr_results_recommender_parquet/<table>/<dataset>+detcdt.parquet, never touching <dataset>.parquet or <dataset>+det.parquet.
+# results_parquet.load() returns all parts (parts=[None, "det", "detcdt"] to pick). One dataset at a time: bash <this file>
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/ours/Land-use.csv > logs/detector_cdt/Land-use.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/ours/Mosquitoes.csv > logs/detector_cdt/Mosquitoes.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/ours/PhishingURL.csv > logs/detector_cdt/PhishingURL.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/ours/Chessgame.csv > logs/detector_cdt/Chessgame.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/ours/Satimage.csv > logs/detector_cdt/Satimage.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/ours/Nursery.csv > logs/detector_cdt/Nursery.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/openml/dataset_1457_amazon-commerce-reviews.csv > logs/detector_cdt/dataset_1457_amazon-commerce-reviews.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/openml/dataset_4552_BachChoralHarmony.csv > logs/detector_cdt/dataset_4552_BachChoralHarmony.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/openml/dataset_44478_amazon-commerce-reviews_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/detector_cdt/dataset_44478_amazon-commerce-reviews_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/openml/dataset_44482_amazon-commerce-reviews_seed_4_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/detector_cdt/dataset_44482_amazon-commerce-reviews_seed_4_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/openml/dataset_44481_amazon-commerce-reviews_seed_3_nrows_2000_nclasses_10_ncols_100_stratify_True.csv > logs/detector_cdt/dataset_44481_amazon-commerce-reviews_seed_3_nrows_2000_nclasses_10_ncols_100_stratify_True.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/kaggle/cirrhosis.csv > logs/detector_cdt/cirrhosis.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/openml/fars.csv > logs/detector_cdt/fars.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/kaggle/predictive_maintenance.csv > logs/detector_cdt/predictive_maintenance.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/quapy_data/digits.csv > logs/detector_cdt/digits.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/kaggle/customer_segmentation.csv > logs/detector_cdt/customer_segmentation.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/quapy_data/wine-quality.csv > logs/detector_cdt/wine-quality.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/kaggle/IRIS.csv > logs/detector_cdt/IRIS.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/schumacher/diamonds_data.csv > logs/detector_cdt/diamonds_data.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/schumacher/news_popularity_data.csv > logs/detector_cdt/news_popularity_data.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/schumacher/video_game_sales_data.csv > logs/detector_cdt/video_game_sales_data.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/schumacher/blog_feedback_data.csv > logs/detector_cdt/blog_feedback_data.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/schumacher/drugs_data.csv > logs/detector_cdt/drugs_data.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/schumacher/skillcraft_data.csv > logs/detector_cdt/skillcraft_data.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/schumacher/yeast_data.csv > logs/detector_cdt/yeast_data.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/synthetic/horizontal_mix.csv > logs/detector_cdt/horizontal_mix.log 2>&1
+mkdir -p logs/detector_cdt && python ovr.py -j 12 -dts datasets/synthetic/label_shift_1,1.csv > logs/detector_cdt/label_shift_1,1.log 2>&1

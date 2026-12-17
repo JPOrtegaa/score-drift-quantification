@@ -33,15 +33,31 @@ def test_from_thresholds_and_two_sided_predict():
     assert not legacy.predict(-100.0)
 
 
-def test_cdt_statistic_is_the_dys_distance():
-    from methods.quantifiers import DyS
+def test_cdt_statistic_is_the_mean_dys_distance_over_bins_4_to_30():
+    from methods.quantifiers import DyS, DYSYN_BIN_SIZES
     rng = np.random.default_rng(0)
     pos, neg, test = rng.beta(5, 2, 200), rng.beta(2, 5, 200), rng.beta(3, 3, 100)
     ctx = BatchContext(test_scores=test, pos_scores=pos, neg_scores=neg)
-    _, expected = DyS(pos, neg, test, return_distance=True, measure="topsoe")
+    _, expected = DyS(pos, neg, test, return_distance=True, measure="topsoe",
+                      bins=DYSYN_BIN_SIZES, distance_reduce="mean")
     detector = CDT.from_thresholds(expected + 1, expected - 1)
     assert detector.statistic(ctx) == expected
     assert detector.detect(ctx) is False
+    # The legacy minimum over 2-30 is the 2-bin fit leftover, far below the mean.
+    _, legacy = DyS(pos, neg, test, return_distance=True, measure="topsoe")
+    assert CDT.from_thresholds(1, 0, bins=None, distance_reduce="min").statistic(ctx) == legacy
+    assert legacy < 1e-6 < expected
+
+
+def test_dys_distance_reduce():
+    from methods.quantifiers import DyS
+    rng = np.random.default_rng(1)
+    pos, neg, test = rng.beta(5, 2, 200), rng.beta(2, 5, 200), rng.beta(3, 3, 100)
+    prev_min, _ = DyS(pos, neg, test, return_distance=True)
+    prev_mean, _ = DyS(pos, neg, test, return_distance=True, distance_reduce="mean")
+    assert np.array_equal(prev_min, prev_mean)
+    with pytest.raises(ValueError):
+        DyS(pos, neg, test, return_distance=True, distance_reduce="median")
 
 
 @pytest.mark.parametrize("dump", [pickle.dumps, lambda obj: pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)])
